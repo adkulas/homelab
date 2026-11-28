@@ -81,8 +81,8 @@ func (client *Client) Ready(ctx context.Context) error {
 	return nil
 }
 
-func (client *Client) ReconcileLibraryDiscovery(ctx context.Context, radarrAPIKey, sonarrAPIKey string) (bool, error) {
-	desiredIndexer, method, path, err := client.internetArchiveChange(ctx)
+func (client *Client) ReconcileLibraryDiscovery(ctx context.Context, radarrAPIKey, sonarrAPIKey string, approvedSources []string) (bool, error) {
+	desiredIndexer, method, path, err := client.internetArchiveChange(ctx, slices.Contains(approvedSources, internetArchiveDefinition))
 	if err != nil {
 		return false, err
 	}
@@ -119,7 +119,7 @@ func (client *Client) ReconcileLibraryDiscovery(ctx context.Context, radarrAPIKe
 
 // InternetArchiveStatus observes the managed identity without writing to Prowlarr.
 func (client *Client) InternetArchiveStatus(ctx context.Context) (string, error) {
-	_, method, _, err := client.internetArchiveChange(ctx)
+	_, method, _, err := client.internetArchiveChange(ctx, true)
 	switch method {
 	case http.MethodPost:
 		return "create", err
@@ -130,9 +130,10 @@ func (client *Client) InternetArchiveStatus(ctx context.Context) (string, error)
 	}
 }
 
-func (client *Client) internetArchiveChange(ctx context.Context) (indexer, string, string, error) {
+func (client *Client) internetArchiveChange(ctx context.Context, enabled bool) (indexer, string, string, error) {
 	const path = "/api/v1/indexer"
 	desired := declaredInternetArchive()
+	desired.Enable = enabled
 	var indexers []indexer
 	if err := client.getJSON(ctx, path, &indexers); err != nil {
 		return indexer{}, "", "", err
@@ -151,6 +152,9 @@ func (client *Client) internetArchiveChange(ctx context.Context) (indexer, strin
 		existing = current
 	}
 	if existing.ID == 0 {
+		if !enabled {
+			return desired, "", "", nil
+		}
 		return desired, http.MethodPost, path, nil
 	}
 	if indexerMatches(existing, desired) {
@@ -297,7 +301,8 @@ func (client *Client) sendJSON(ctx context.Context, method, endpoint string, bod
 		return fmt.Errorf("reconcile Prowlarr API %s: %w", endpoint, err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated {
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated &&
+		(method != http.MethodPut || response.StatusCode != http.StatusAccepted) {
 		return responseError("reconcile", endpoint, response)
 	}
 	return nil

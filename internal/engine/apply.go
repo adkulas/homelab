@@ -24,6 +24,7 @@ import (
 	"github.com/adkulas/homelab/internal/qbittorrent"
 	"github.com/adkulas/homelab/internal/radarr"
 	"github.com/adkulas/homelab/internal/seerr"
+	"github.com/adkulas/homelab/internal/shelfarr"
 	"github.com/adkulas/homelab/internal/sonarr"
 	"gopkg.in/yaml.v3"
 )
@@ -164,7 +165,7 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 	if err := waitForProwlarrReady(ctx, prowlarrClient, 120*time.Second); err != nil {
 		return ApplyReport{}, err
 	}
-	if _, err := prowlarrClient.ReconcileLibraryDiscovery(ctx, apiKey, sonarrAPIKey); err != nil {
+	if _, err := prowlarrClient.ReconcileLibraryDiscovery(ctx, apiKey, sonarrAPIKey, config.ApprovedPublicTorrentSources(declared.Spec.Acquisition.PublicTorrentSources)); err != nil {
 		return ApplyReport{}, fmt.Errorf("reconcile Prowlarr library discovery: %w", err)
 	}
 	profilarrAddress := environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Profilarr)
@@ -249,6 +250,9 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 	if err := seerrClient.ReconcileSonarr(ctx, sonarrAPIKey, seriesPolicy.Profile.Name, seriesAutomationEnabled(environment)); err != nil {
 		return ApplyReport{}, fmt.Errorf("reconcile Seerr Series Library requests: %w", err)
 	}
+	if err := provisionDataLayout(environment.DataRoot, declared.Spec.Defaults.RuntimeUID, declared.Spec.Defaults.RuntimeGID); err != nil {
+		return ApplyReport{}, err
+	}
 	bookSecrets := secrets
 	if restoreDrillConfirmed {
 		// Cross-Environment drills retain the Staging book-service accounts.
@@ -263,6 +267,16 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 	}
 	if err := startAudiobookshelf(ctx, plan, environment.ProjectName, audiobookshelf.Credentials{Username: bookSecrets.Jellyfin.Username, Password: bookSecrets.Jellyfin.Password}); err != nil {
 		return ApplyReport{}, err
+	}
+	shelfarrAddress := environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Shelfarr)
+	bookAcquisition := shelfarr.Acquisition{
+		ProwlarrKey:         prowlarrAPIKey,
+		QBittorrentURL:      qbittorrent.InternalURL(environment.Ports.QBittorrent),
+		QBittorrentUsername: secrets.QBittorrent.Username,
+		QBittorrentPassword: secrets.QBittorrent.Password,
+	}
+	if err := shelfarr.New("http://"+shelfarrAddress, shelfarrHTTPClient()).ReconcileAcquisition(ctx, bookSecrets.Jellyfin.Password, bookAcquisition); err != nil {
+		return ApplyReport{}, fmt.Errorf("reconcile Shelfarr book acquisition: %w", err)
 	}
 	if environment.SeriesAutomation != nil {
 		if output, err := runDockerCompose(ctx, plan, "up", "-d", "houndarr", "cleanuparr"); err != nil {

@@ -112,7 +112,7 @@ func (localEngine) Plan(ctx context.Context, request PlanRequest) (Plan, error) 
 		declared.Spec.Acquisition.VPN,
 		versions.Images,
 		environmentRuntimeSecretDirectory(environment),
-		transcoding, nativeBootRecovery(),
+		transcoding, nativeBootRecovery(), declared.Spec.Acquisition.PublicTorrentSources...,
 	)
 	if err != nil {
 		return Plan{}, err

@@ -122,7 +122,7 @@ func observeApplications(ctx context.Context, request PlanRequest, plan Plan) []
 		actions = append(actions, deferredApplication("prowlarr", errors.Join(prowlarrKeyErr, radarrKeyErr, sonarrKeyErr))...)
 	} else {
 		client := prowlarr.New("http://"+environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Prowlarr), prowlarrKey, observationHTTPClient())
-		_, err = client.ReconcileLibraryDiscovery(ctx, radarrKey, sonarrKey)
+		_, err = client.ReconcileLibraryDiscovery(ctx, radarrKey, sonarrKey, config.ApprovedPublicTorrentSources(declared.Spec.Acquisition.PublicTorrentSources))
 		actions = append(actions, applicationPlanAction("prowlarr", err)...)
 	}
 

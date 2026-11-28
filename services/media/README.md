@@ -62,8 +62,20 @@ Shelfarr accounts under **Admin → Users**.
 
 Search by title or author and select **Ebook** or **Audiobook**. Open Library
 search and submitting a request work without Hardcover. Requests enter the
-queue immediately. Download client and library delivery setup are separate
-steps in the book workflow.
+queue immediately. Shelfarr searches the approved public torrent sources in the
+selected Environment's Prowlarr instance. A single eligible high-confidence
+release goes to qBittorrent in Gluetun using the shared `books` category. Missing
+releases retry up to ten times, starting after 24 hours and doubling the delay
+up to seven days. Review uncertain or competing releases in Shelfarr.
+
+A completed audiobook appears in Audiobookshelf after its library watcher scans
+the import. Shelfarr hardlinks files to `books/audiobooks/<author>/<series>/<title>`
+where supported and keeps the torrent payload in `torrents/books` for seeding.
+The series folder is omitted for standalone titles. Ebook acquisitions use the
+same category and arrive in `books/ebooks/ready` for the separate ebook intake.
+Apply disables direct book sources. The acquisition policy is loaded as a
+read-only Compose config alongside the pinned Shelfarr image (Compose 2.23.1 or
+newer). Rehearse it against the new pin before upgrading Shelfarr.
 
 For shared **Discover** browsing, use `sops edit` to add `hardcover.apiToken` to
 the selected Environment's application SOPS document. Run `media-stack apply`
@@ -674,6 +686,64 @@ the source and library filesystem identities beneath the selected Environment `d
 `VERIFY_SERIES_EPISODE_*` diagnostics pass only when each requested path succeeds and both paths resolve to the same inode.
 For either fixture, Promotion then authenticates to Jellyfin, waits for the exact imported path to appear, and requires direct-play readiness through playback information; `VERIFY_MOVIE_PLAYBACK_READY` or `VERIFY_SERIES_EPISODE_PLAYBACK_READY` records success. Playback verification allows up to two minutes after the import is first observed, within the existing 45-minute fixture deadline. Run Promotion verification only in a disposable
 Staging Environment; it adds the fixture items and retains their qBittorrent sources for seeding.
+
+#### Rehearse audiobook acquisition
+
+Use a disposable Staging project with a healthy Gluetun tunnel. In its declared
+configuration, set `spec.acquisition.publicTorrentSources: []`, then run
+`apply`. An empty catalog lets this setup run during an Internet Archive
+outage. Create a regular Shelfarr account named `staging_reader` with the
+disposable Environment's household password.
+
+Generate the source with Python 3. It creates three Open Library work scenarios,
+a Cardigann definition, single-file torrents containing 12 seconds of synthetic
+audio, and the verification manifest. Use a base URL Prowlarr can reach and a
+webseed URL qBittorrent can reach through its Gluetun namespace.
+
+```bash
+fixture=$(mktemp -d)
+python3 services/media/fixtures/audiobook-source.py "$fixture" \
+  --base http://host.docker.internal:18771 \
+  --webseed http://127.0.0.1:18772
+```
+
+The example base works on Docker Desktop. On Linux, supply a Host address
+reachable from the disposable Prowlarr container. Copy
+`homelabbookfixture.yml` into that container's `/config/Definitions/Custom/`
+directory, restart Prowlarr, and add **Homelab Audiobook Fixture** under
+**Indexers**. Keep the source running. Render the disposable Compose file
+with `plan` and start Shelfarr with a Compose override containing:
+
+```yaml
+services:
+  shelfarr:
+    environment:
+      MEDIA_STACK_APPROVED_BOOK_SOURCES: homelabbookfixture
+```
+
+For the example loopback webseed, mount the fixture directory and
+`audiobook-source.py` read-only in a Python 3 container sharing the disposable
+Gluetun network namespace. Run
+`python3 /audiobook-source.py /fixture --seed-only --port 18772` there. Keep
+the webseed available in the current namespace after the initial VPN restart.
+When the source URL is already reachable through the VPN, its HTTP server can
+also serve the generated audio bytes. No firewall change is needed.
+
+```bash
+media-stack verify --environment staging --config /path/to/disposable/media-stack.yaml \
+  --suite promotion --legal-audiobook-fixture "$fixture/legal-audiobook.yaml" --output json
+```
+
+The CLI proves the existing Gluetun interruption and recovery behavior. It
+submits three requests as the regular Shelfarr user, observes the controlled
+source receive each search promptly, checks the missing release's scheduled
+retry, and confirms the two high-confidence candidates wait for review. It
+matches the completed qBittorrent job by info hash, compares the source and
+imported inode, confirms the torrent can still seed, and reads audio from
+Audiobookshelf after a scan. Keep the generated `queries.jsonl` alongside the
+manifest so the verifier can distinguish a successful empty search from a
+source failure. The separate Internet Archive lookup reports unavailability
+as a warning. Test requests and torrent data remain in disposable Staging.
 
 The smoke and Restore Drill suites and content-addressed Verification Artifacts remain planned.
 

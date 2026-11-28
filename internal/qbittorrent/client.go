@@ -23,6 +23,11 @@ type Credentials struct {
 	Password string
 }
 
+// InternalURL is the qBittorrent Web UI address on the application network.
+func InternalURL(port int) string {
+	return fmt.Sprintf("http://qbittorrent:%d", port)
+}
+
 type DeclaredConfiguration struct {
 	Credentials Credentials
 	Port        int
@@ -164,7 +169,7 @@ func (client *Client) ReconcileAcquisitionPolicy(ctx context.Context) (bool, err
 	if err := client.getJSON(ctx, "/api/v2/torrents/categories", &categories); err != nil {
 		return false, err
 	}
-	for _, category := range []Category{{Name: "movies", SavePath: "movies"}, {Name: "series", SavePath: "series"}} {
+	for _, category := range []Category{{Name: "movies", SavePath: "movies"}, {Name: "series", SavePath: "series"}, {Name: "books", SavePath: "books"}} {
 		current, exists := categories[category.Name]
 		if exists && current.SavePath == category.SavePath {
 			continue
@@ -231,6 +236,7 @@ func (client *Client) authorize(request *http.Request) {
 
 type Torrent struct {
 	Hash     string  `json:"hash"`
+	State    string  `json:"state"`
 	Name     string  `json:"name"`
 	Category string  `json:"category"`
 	Progress float64 `json:"progress"`
@@ -244,20 +250,25 @@ type TorrentFile struct {
 }
 
 func (client *Client) CompletedMovie(ctx context.Context, releaseTitle string) (Torrent, []TorrentFile, bool, error) {
-	return client.completedInCategory(ctx, "movies", releaseTitle)
+	return client.completedInCategory(ctx, "movies", releaseTitle, "")
 }
 
 func (client *Client) CompletedSeries(ctx context.Context, releaseTitle string) (Torrent, []TorrentFile, bool, error) {
-	return client.completedInCategory(ctx, "series", releaseTitle)
+	return client.completedInCategory(ctx, "series", releaseTitle, "")
 }
 
-func (client *Client) completedInCategory(ctx context.Context, category, releaseTitle string) (Torrent, []TorrentFile, bool, error) {
+func (client *Client) CompletedBook(ctx context.Context, releaseTitle, infoHash string) (Torrent, []TorrentFile, bool, error) {
+	return client.completedInCategory(ctx, "books", releaseTitle, infoHash)
+}
+
+func (client *Client) completedInCategory(ctx context.Context, category, releaseTitle, infoHash string) (Torrent, []TorrentFile, bool, error) {
 	var torrents []Torrent
 	if err := client.getJSON(ctx, "/api/v2/torrents/info?category="+url.QueryEscape(category), &torrents); err != nil {
 		return Torrent{}, nil, false, err
 	}
 	for _, torrent := range torrents {
-		if !strings.EqualFold(torrent.Name, releaseTitle) || torrent.Category != category || torrent.Progress < 1 {
+		if !strings.EqualFold(torrent.Name, releaseTitle) || torrent.Category != category || torrent.Progress < 1 ||
+			(infoHash != "" && !strings.EqualFold(torrent.Hash, infoHash)) {
 			continue
 		}
 		var files []TorrentFile

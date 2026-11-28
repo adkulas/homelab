@@ -325,6 +325,7 @@ func TestPlanRendersCoexistingEnvironmentResources(t *testing.T) {
 			}
 			wantDataMounts := map[string]composeMount{
 				"qbittorrent": {Type: "bind", Source: expected.dataRoot + "/torrents", Target: "/data/torrents"},
+				"shelfarr":    {Type: "bind", Source: expected.dataRoot, Target: "/data"},
 				"radarr":      {Type: "bind", Source: expected.dataRoot, Target: "/data"},
 				"sonarr":      {Type: "bind", Source: expected.dataRoot, Target: "/data"},
 				"jellyfin":    {Type: "bind", Source: expected.dataRoot + "/media", Target: "/data/media", ReadOnly: true},

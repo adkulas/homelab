@@ -75,12 +75,27 @@ type SecretScope struct {
 
 type Acquisition struct {
 	VPN                  VPN                   `yaml:"vpn"`
-	PublicTorrentSources []PublicTorrentSource `yaml:"publicTorrentSources,omitempty"`
+	PublicTorrentSources []PublicTorrentSource `yaml:"publicTorrentSources"`
 }
 
 type PublicTorrentSource struct {
 	ID      string `yaml:"id"`
 	Enabled bool   `yaml:"enabled"`
+}
+
+// ApprovedPublicTorrentSources preserves Internet Archive for older inventories
+// that omit the catalog while respecting an explicitly empty or disabled catalog.
+func ApprovedPublicTorrentSources(sources []PublicTorrentSource) []string {
+	if sources == nil {
+		return []string{"internetarchive"}
+	}
+	var approved []string
+	for _, source := range sources {
+		if source.Enabled {
+			approved = append(approved, source.ID)
+		}
+	}
+	return approved
 }
 
 type VPN struct {
@@ -217,6 +232,9 @@ func ApplyPortDefaults(environments map[string]Environment) {
 }
 
 func Write(path string, declared MediaStack) error {
+	if declared.Spec.Acquisition.PublicTorrentSources == nil {
+		declared.Spec.Acquisition.PublicTorrentSources = []PublicTorrentSource{{ID: "internetarchive", Enabled: true}}
+	}
 	contents, err := yaml.Marshal(declared)
 	if err != nil {
 		return fmt.Errorf("encode Declared Configuration: %w", err)

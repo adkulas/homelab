@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 )
 
 type Client struct {
@@ -81,44 +82,64 @@ type folder struct {
 	FullPath string `json:"fullPath"`
 }
 type library struct {
+	ID        string   `json:"id,omitempty"`
 	Name      string   `json:"name"`
 	MediaType string   `json:"mediaType"`
 	Folders   []folder `json:"folders"`
+	Settings  struct {
+		DisableWatcher bool `json:"disableWatcher"`
+	} `json:"settings"`
+}
+
+func (c Client) signIn(ctx context.Context, credentials Credentials) (string, error) {
+	var login struct{ User struct{ AccessToken string } }
+	if err := c.request(ctx, http.MethodPost, "/login", "", credentials, &login); err != nil {
+		return "", err
+	}
+	if login.User.AccessToken == "" {
+		return "", fmt.Errorf("Audiobookshelf login did not return an access token")
+	}
+	return login.User.AccessToken, nil
 }
 
 func (c Client) ReconcileLibrary(ctx context.Context, credentials Credentials) error {
-	var login struct{ User struct{ AccessToken string } }
-	if err := c.request(ctx, http.MethodPost, "/login", "", credentials, &login); err != nil {
+	token, err := c.signIn(ctx, credentials)
+	if err != nil {
 		return err
 	}
-	token := login.User.AccessToken
-	if token == "" {
-		return fmt.Errorf("Audiobookshelf login did not return an access token")
-	}
-	found, err := c.hasLibrary(ctx, token)
-	if err != nil || found {
+	lib, err := c.findLibrary(ctx, token)
+	if err != nil {
 		return err
 	}
-	desired := library{Name: "Audiobooks", MediaType: "book", Folders: []folder{{FullPath: "/audiobooks"}}}
-	if err := c.request(ctx, http.MethodPost, "/api/libraries", token, desired, nil); err != nil {
-		return err
+	if lib == nil {
+		desired := library{Name: "Audiobooks", MediaType: "book", Folders: []folder{{FullPath: "/audiobooks"}}}
+		if err := c.request(ctx, http.MethodPost, "/api/libraries", token, desired, nil); err != nil {
+			return err
+		}
+		lib, err = c.findLibrary(ctx, token)
+		if err != nil {
+			return err
+		}
+		if lib == nil {
+			return fmt.Errorf("Audiobookshelf did not retain the audiobook library")
+		}
 	}
-	found, err = c.hasLibrary(ctx, token)
-	if err == nil && !found {
-		return fmt.Errorf("Audiobookshelf did not retain the audiobook library")
+	if lib.Settings.DisableWatcher {
+		return c.request(ctx, http.MethodPatch, "/api/libraries/"+url.PathEscape(lib.ID), token,
+			map[string]any{"settings": map[string]bool{"disableWatcher": false}}, nil)
 	}
-	return err
+	return nil
 }
 
-func (c Client) hasLibrary(ctx context.Context, token string) (bool, error) {
+func (c Client) findLibrary(ctx context.Context, token string) (*library, error) {
 	var list struct{ Libraries []library }
 	if err := c.request(ctx, http.MethodGet, "/api/libraries", token, nil, &list); err != nil {
-		return false, err
+		return nil, err
 	}
 	if list.Libraries == nil {
-		return false, fmt.Errorf("Audiobookshelf did not return a library list")
+		return nil, fmt.Errorf("Audiobookshelf did not return a library list")
 	}
-	found := false
+	var found *library
 	for _, lib := range list.Libraries {
 		ownsPath := false
 		for _, f := range lib.Folders {
@@ -129,10 +150,10 @@ func (c Client) hasLibrary(ctx context.Context, token string) (bool, error) {
 		if lib.Name != "Audiobooks" && !ownsPath {
 			continue
 		}
-		if found || !ownsPath || len(lib.Folders) != 1 || lib.MediaType != "book" || lib.Name != "Audiobooks" {
-			return false, fmt.Errorf("resolve conflicting Audiobookshelf libraries in Settings: Audiobooks must be a book library with only /audiobooks")
+		if found != nil || !ownsPath || len(lib.Folders) != 1 || lib.MediaType != "book" || lib.Name != "Audiobooks" || lib.ID == "" {
+			return nil, fmt.Errorf("resolve conflicting Audiobookshelf libraries in Settings: Audiobooks must be a book library with only /audiobooks")
 		}
-		found = true
+		found = &lib
 	}
 	return found, nil
 }

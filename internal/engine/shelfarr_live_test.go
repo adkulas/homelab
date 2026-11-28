@@ -30,6 +30,9 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
+	if err := provisionDataLayout(root, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
 	project := fmt.Sprintf("shelfarr-test-%d", time.Now().UnixNano())
 	declared, err := config.Load("../../tests/fixtures/media-stack.yaml")
 	if err != nil {
@@ -171,4 +174,23 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 			t.Fatal("Shelfarr did not retain the token written through authenticated settings")
 		}
 	}
+	acquisition := shelfarr.Acquisition{
+		ProwlarrKey:         "fixture-prowlarr-key",
+		QBittorrentURL:      "http://qbittorrent:18080",
+		QBittorrentUsername: "fixture",
+		QBittorrentPassword: "fixture-qbittorrent-password",
+	}
+	for i := 0; i < 2; i++ {
+		if err := shelfarr.New(base, shelfarrHTTPClient()).ReconcileAcquisition(ctx, password, acquisition); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const checkAcquisition = `abort unless SettingsService.get(:indexer_provider) == "prowlarr" &&
+		SettingsService.get(:auto_approve_requests) && SettingsService.get(:auto_select_enabled) &&
+		SettingsService.get(:completed_download_import_mode) == "hardlink" &&
+		DownloadClient.where(name: "Media Stack Books", category: "books", enabled: true).count == 1`
+	if _, err := runDockerCompose(ctx, plan, "exec", "-T", "shelfarr", "./bin/docker-entrypoint", "./bin/rails", "runner", checkAcquisition); err != nil {
+		t.Fatal("pinned Shelfarr did not retain the acquisition settings and single download client")
+	}
+
 }
