@@ -35,14 +35,15 @@ type legalAudiobookFixture struct {
 	APIVersion string `yaml:"apiVersion"`
 	Kind       string `yaml:"kind"`
 	Spec       struct {
-		Username     string        `yaml:"username"`
-		Playable     audiobookWork `yaml:"playable"`
-		Missing      audiobookWork `yaml:"missing"`
-		Ambiguous    audiobookWork `yaml:"ambiguous"`
-		ReleaseTitle string        `yaml:"releaseTitle"`
-		InfoHash     string        `yaml:"infoHash"`
-		Timeout      string        `yaml:"timeout"`
-		SourceLog    string        `yaml:"sourceLog"`
+		Username            string        `yaml:"username"`
+		Playable            audiobookWork `yaml:"playable"`
+		Missing             audiobookWork `yaml:"missing"`
+		Ambiguous           audiobookWork `yaml:"ambiguous"`
+		ReleaseTitle        string        `yaml:"releaseTitle"`
+		AmbiguousInfoHashes []string      `yaml:"ambiguousInfoHashes,omitempty"`
+		InfoHash            string        `yaml:"infoHash"`
+		Timeout             string        `yaml:"timeout"`
+		SourceLog           string        `yaml:"sourceLog"`
 	} `yaml:"spec"`
 }
 
@@ -79,6 +80,16 @@ func loadLegalAudiobookFixture(path string) (legalAudiobookFixture, time.Duratio
 	if err != nil || duration <= 0 || duration > 30*time.Minute || strings.TrimSpace(spec.Username) == "" ||
 		strings.EqualFold(spec.Username, "household") || !torrentInfoHash.MatchString(spec.InfoHash) || spec.ReleaseTitle == "" || spec.SourceLog == "" {
 		return fixture, 0, fmt.Errorf("provide a regular Shelfarr account, release title, v1 info hash, source log, and timeout up to 30m")
+	}
+	if len(spec.AmbiguousInfoHashes) != 0 {
+		if len(spec.AmbiguousInfoHashes) != 2 || strings.EqualFold(spec.AmbiguousInfoHashes[0], spec.AmbiguousInfoHashes[1]) {
+			return fixture, 0, fmt.Errorf("provide two distinct ambiguous torrent hashes")
+		}
+		for _, hash := range spec.AmbiguousInfoHashes {
+			if !torrentInfoHash.MatchString(hash) || strings.EqualFold(hash, spec.InfoHash) {
+				return fixture, 0, fmt.Errorf("invalid ambiguous torrent hash")
+			}
+		}
 	}
 	return fixture, duration, nil
 }
@@ -119,6 +130,20 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 		report.add("VERIFY_AUDIOBOOK_REQUEST_FAILED", "Shelfarr operator session", err.Error(), false)
 		return
 	}
+	readerPassword := secrets.Jellyfin.Password
+	if request.rehearsal != nil {
+		readerPassword = request.rehearsal.readerPassword
+	}
+	noAmbiguousDispatch := func() bool {
+		for _, hash := range spec.AmbiguousInfoHashes {
+			present, err := torrents.ContainsTorrent(ctx, hash)
+			if err != nil || present {
+				report.add("VERIFY_AUDIOBOOK_AMBIGUOUS_DISPATCH_FAILED", "absence of ambiguous torrent hashes in qBittorrent", "Inspect the controlled source and Shelfarr automatic selection.", false)
+				return false
+			}
+		}
+		return true
+	}
 	var playableRequest string
 	for _, check := range []struct {
 		work    audiobookWork
@@ -137,13 +162,14 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 			return
 		}
 		var path string
+		var sourceMismatch bool
 		err = func() error {
 			defer log.Close()
 			offset, err := log.Seek(0, io.SeekEnd)
 			if err != nil {
 				return err
 			}
-			path, err = shelf.RequestAudiobook(ctx, spec.Username, secrets.Jellyfin.Password, check.work.WorkID, check.work.Title, check.work.Author)
+			path, err = shelf.RequestAudiobook(ctx, spec.Username, readerPassword, check.work.WorkID, check.work.Title, check.work.Author)
 			if err != nil {
 				return err
 			}
@@ -152,6 +178,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 			if err := pollAudiobook(ctx, time.Now().Add(min(time.Minute, timeout)), func() (bool, error) {
 				return observedFixtureSearch(log, offset, check.work.WorkID, check.results)
 			}); err != nil {
+				sourceMismatch = true
 				return fmt.Errorf("controlled source did not observe the expected search: %w", err)
 			}
 			if check.notice == "" {
@@ -165,12 +192,19 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 				return operator.CompetingReleases(ctx, path)
 			})
 		}()
+		if sourceMismatch {
+			report.add("VERIFY_AUDIOBOOK_FIXTURE_MISMATCH", check.subject, "Check that the controlled source received a fresh search with the expected candidate count.", false)
+			return
+		}
 		if err != nil {
 			report.add(check.code+"_FAILED", check.subject, err.Error(), false)
 			return
 		}
 		if check.work == spec.Playable {
 			playableRequest = path
+		}
+		if check.results == 2 && !noAmbiguousDispatch() {
+			return
 		}
 		report.add(check.code, check.subject, "", true)
 	}
@@ -252,6 +286,9 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 		return
 	}
 	report.add("VERIFY_AUDIOBOOK_PLAYABLE", "Audiobookshelf serves audio for the imported title", "", true)
+	if len(spec.AmbiguousInfoHashes) > 0 && noAmbiguousDispatch() {
+		report.add("VERIFY_AUDIOBOOK_AMBIGUOUS_HELD", "both ambiguous torrent hashes remain absent from qBittorrent", "", true)
+	}
 }
 
 func observedFixtureSearch(log *os.File, offset int64, workID string, results int) (bool, error) {
@@ -264,8 +301,10 @@ func observedFixtureSearch(log *os.File, offset int64, workID string, results in
 			WorkID  string `json:"workId"`
 			Results *int   `json:"results"`
 		}
-		if err := json.Unmarshal(lines.Bytes(), &receipt); err == nil &&
-			receipt.WorkID == workID && receipt.Results != nil && *receipt.Results == results {
+		if err := json.Unmarshal(lines.Bytes(), &receipt); err == nil && receipt.WorkID == workID && receipt.Results != nil {
+			if *receipt.Results != results {
+				return false, fmt.Errorf("the controlled source returned an unexpected candidate count")
+			}
 			return true, nil
 		}
 	}

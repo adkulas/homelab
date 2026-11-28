@@ -15,14 +15,15 @@ import (
 )
 
 func TestPromotionVerifyAudiobookDistinguishesControlledProofFromSourceOutage(t *testing.T) {
-	for _, scenario := range []string{"playable", "playback-failure"} {
+	for _, scenario := range []string{"playable", "playback-failure", "source-mismatch"} {
 		t.Run(scenario, func(t *testing.T) {
-			verifyAudiobookFixture(t, scenario == "playable")
+			verifyAudiobookFixture(t, scenario)
 		})
 	}
 }
 
-func verifyAudiobookFixture(t *testing.T, playable bool) {
+func verifyAudiobookFixture(t *testing.T, scenario string) {
+	playable := scenario == "playable"
 	t.Helper()
 	temp := t.TempDir()
 	root := filepath.Join(temp, "data")
@@ -73,7 +74,11 @@ func verifyAudiobookFixture(t *testing.T, playable bool) {
 				http.Error(w, "append fixture query", 500)
 				return
 			}
-			fmt.Fprintf(log, "{\"workId\":%q,\"results\":%d}\n", r.FormValue("work_id"), []int{0, 2, 1}[id-1])
+			results := []int{0, 2, 1}[id-1]
+			if scenario == "source-mismatch" && id == 1 {
+				results = 1
+			}
+			fmt.Fprintf(log, "{\"workId\":%q,\"results\":%d}\n", r.FormValue("work_id"), results)
 			log.Close()
 			if id == 3 {
 				if err := os.WriteFile(source, []byte(audio), 0640); err != nil {
@@ -190,6 +195,15 @@ spec:
 		"VERIFY_FAIL_CLOSED": "pass", "VERIFY_AUDIOBOOK_RETRY": "pass", "VERIFY_AUDIOBOOK_REVIEW": "pass",
 		"VERIFY_AUDIOBOOK_ACQUIRED": "pass", "VERIFY_AUDIOBOOK_HARDLINKED": "pass", "VERIFY_AUDIOBOOK_SEED_AVAILABLE": "pass",
 		"VERIFY_AUDIOBOOK_SOURCE_UNAVAILABLE": "warn",
+	}
+	if scenario == "source-mismatch" {
+		mu.Lock()
+		requestCount := requests
+		mu.Unlock()
+		if got["VERIFY_AUDIOBOOK_FIXTURE_MISMATCH"] != "fail" || got["VERIFY_AUDIOBOOK_ACQUIRED"] != "" || requestCount != 1 {
+			t.Fatalf("source mismatch did not stop requests and acquisition: %s", stdout)
+		}
+		return
 	}
 	if playable {
 		want["VERIFY_AUDIOBOOK_PLAYABLE"] = "pass"

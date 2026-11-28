@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"net"
@@ -496,7 +495,11 @@ func qbittorrentContainerStart(ctx context.Context, plan Plan) (time.Time, error
 	if len(bytes.TrimSpace(containerID)) == 0 {
 		return time.Time{}, fmt.Errorf("resolve current qBittorrent container identity: Compose returned no container ID")
 	}
-	command := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.StartedAt}}", string(bytes.TrimSpace(containerID)))
+	args := []string{"inspect", "--format", "{{.State.StartedAt}}", string(bytes.TrimSpace(containerID))}
+	command := exec.CommandContext(ctx, "docker", args...)
+	if plan.rehearsal != nil {
+		command = plan.rehearsal.Daemon.command(ctx, args...)
+	}
 	output, err := command.Output()
 	if err != nil {
 		return time.Time{}, fmt.Errorf("inspect current qBittorrent container start: %w", err)
@@ -537,8 +540,16 @@ func environmentAddress(bindAddress string, port int) string {
 }
 
 func runDockerCompose(ctx context.Context, plan Plan, arguments ...string) ([]byte, error) {
-	commandArguments := append([]string{"compose", "-f", "-"}, arguments...)
+	commandArguments := []string{"compose"}
+	if plan.rehearsal != nil {
+		commandArguments = append(commandArguments, "--env-file", "/dev/null", "--project-name", plan.rehearsal.Project)
+	}
+	commandArguments = append(commandArguments, "-f", "-")
+	commandArguments = append(commandArguments, arguments...)
 	command := exec.CommandContext(ctx, "docker", commandArguments...)
+	if plan.rehearsal != nil {
+		command = plan.rehearsal.Daemon.command(ctx, commandArguments...)
+	}
 	command.Stdin = bytes.NewReader(plan.Compose())
 	return command.CombinedOutput()
 }
@@ -555,7 +566,7 @@ func waitForHealthyGluetun(ctx context.Context, plan Plan, timeout time.Duration
 			Health string `json:"Health"`
 			State  string `json:"State"`
 		}
-		if err := json.Unmarshal(bytes.TrimSpace(output), &status); err != nil {
+		if err := decodeGluetunStatus(output, &status); err != nil {
 			return fmt.Errorf("decode Gluetun health: %w", err)
 		}
 		if status.State == "running" && status.Health == "healthy" {
@@ -660,6 +671,10 @@ func decryptSiteVPN(ctx context.Context, path, site string) (openVPNCredentials,
 	if err := readSecretDocument(ctx, path, &document); err != nil {
 		return openVPNCredentials{}, err
 	}
+	return siteVPNCredentials(document, site)
+}
+
+func siteVPNCredentials(document siteVPNSecretDocument, site string) (openVPNCredentials, error) {
 	if document.Site != site {
 		return openVPNCredentials{}, fmt.Errorf("VPN secret ownership does not match selected Site")
 	}

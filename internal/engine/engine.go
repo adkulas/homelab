@@ -19,11 +19,12 @@ const (
 )
 
 type PlanRequest struct {
-	environment  string
-	configPath   string
-	versionsPath string
-	declared     *config.MediaStack
-	deployment   *Deployment
+	environment    string
+	configPath     string
+	versionsPath   string
+	declared       *config.MediaStack
+	deployment     *Deployment
+	runtimeSecrets string
 }
 
 func NewResolvedPlanRequest(repositoryRoot, environment string, declared config.MediaStack) PlanRequest {
@@ -35,7 +36,8 @@ func NewResolvedPlanRequest(repositoryRoot, environment string, declared config.
 }
 
 type Plan struct {
-	compose []byte
+	compose   []byte
+	rehearsal *rehearsalOwner
 }
 
 type Engine interface {
@@ -106,13 +108,17 @@ func (localEngine) Plan(ctx context.Context, request PlanRequest) (Plan, error) 
 	if environment.HardwareTranscoding == config.HardwareTranscodingAuto {
 		transcoding = hardware.DetectTranscoding()
 	}
+	runtimeDirectory := request.runtimeSecrets
+	if runtimeDirectory == "" {
+		runtimeDirectory = environmentRuntimeSecretDirectory(environment)
+	}
 	compose, err := topology.Render(
 		declared.Spec.Defaults,
 		environment,
 		declared.Spec.Acquisition.VPN,
 		versions.Images,
-		environmentRuntimeSecretDirectory(environment),
-		transcoding, nativeBootRecovery(), declared.Spec.Acquisition.PublicTorrentSources...,
+		runtimeDirectory,
+		transcoding, request.runtimeSecrets == "" && nativeBootRecovery(), declared.Spec.Acquisition.PublicTorrentSources...,
 	)
 	if err != nil {
 		return Plan{}, err

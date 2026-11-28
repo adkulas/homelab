@@ -74,6 +74,7 @@ def start(root, base, webseed, port, user):
         "kind": "LegalAudiobookFixture",
         "spec": {"username": user, "releaseTitle": selected["title"] + ".wav",
                  "infoHash": selected["hash"], "timeout": "10m",
+                 "ambiguousInfoHashes": [entry["hash"] for entry in releases["ambiguous"]],
                  "sourceLog": "queries.jsonl",
                  **{key: dict(zip(("workId", "title", "author"), value))
                     for key, value in WORKS.items()}},

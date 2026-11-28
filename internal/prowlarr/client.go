@@ -317,3 +317,35 @@ func responseError(action, endpoint string, response *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 	return fmt.Errorf("%s Prowlarr API %s: HTTP %d: %s", action, endpoint, response.StatusCode, strings.TrimSpace(string(body)))
 }
+
+// RegisterControlledSource starts from an empty catalog, validates the
+// Cardigann definition from Prowlarr's network, and confirms its registration.
+func (client *Client) RegisterControlledSource(ctx context.Context, definition, name, baseURL string) error {
+	const endpoint = "/api/v1/indexer"
+	var catalog []indexer
+	if err := client.getJSON(ctx, endpoint, &catalog); err != nil {
+		return err
+	}
+	if len(catalog) != 0 {
+		return fmt.Errorf("controlled Prowlarr catalog is not empty")
+	}
+	source := indexer{
+		Enable: true, SupportsSearch: true, AppProfileID: 1, Priority: 25,
+		Protocol: "torrent", Privacy: "public", Name: name, DefinitionName: definition,
+		ImplementationName: "Cardigann", Implementation: "Cardigann", ConfigContract: "CardigannSettings", Tags: []int{},
+		Fields: []field{{Name: "definitionFile", Value: definition}, {Name: "baseUrl", Value: baseURL}},
+	}
+	if err := client.sendJSON(ctx, http.MethodPost, endpoint+"/test", source); err != nil {
+		return err
+	}
+	if err := client.sendJSON(ctx, http.MethodPost, endpoint, source); err != nil {
+		return err
+	}
+	if err := client.getJSON(ctx, endpoint, &catalog); err != nil {
+		return err
+	}
+	if len(catalog) != 1 || !catalog[0].Enable || catalog[0].DefinitionName != definition {
+		return fmt.Errorf("Prowlarr did not register the controlled source as the only enabled indexer")
+	}
+	return nil
+}
