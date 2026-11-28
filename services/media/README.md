@@ -689,61 +689,56 @@ Staging Environment; it adds the fixture items and retains their qBittorrent sou
 
 #### Rehearse audiobook acquisition
 
-Use a disposable Staging project with a healthy Gluetun tunnel. In its declared
-configuration, set `spec.acquisition.publicTorrentSources: []`, then run
-`apply`. An empty catalog lets this setup run during an Internet Archive
-outage. Create a regular Shelfarr account named `staging_reader` with the
-disposable Environment's household password.
-
-Generate the source with Python 3. It creates three Open Library work scenarios,
-a Cardigann definition, single-file torrents containing 12 seconds of synthetic
-audio, and the verification manifest. Use a base URL Prowlarr can reach and a
-webseed URL qBittorrent can reach through its Gluetun namespace.
+Build the runner at the checkout being tested with `CGO_ENABLED=0 go build -o bin/media-stack ./cmd/media-stack`.
+Use Go as declared in `go.mod`, Git, Docker Engine with Compose v2 or newer,
+SOPS with the selected Site's age identity, and curl. The pinned Python
+helper generates and serves synthetic audio inside Docker.
 
 ```bash
-fixture=$(mktemp -d)
-python3 services/media/fixtures/audiobook-source.py "$fixture" \
-  --base http://host.docker.internal:18771 \
-  --webseed http://127.0.0.1:18772
+./bin/media-stack rehearsal preflight --site home --instance media-homelab --scenario audiobook
+./bin/media-stack rehearsal live --site home --instance media-homelab --scenario audiobook
 ```
 
-The example base works on Docker Desktop. On Linux, supply a Host address
-reachable from the disposable Prowlarr container. Copy
-`homelabbookfixture.yml` into that container's `/config/Definitions/Custom/`
-directory, restart Prowlarr, and add **Homelab Audiobook Fixture** under
-**Indexers**. Keep the source running. Render the disposable Compose file
-with `plan` and start Shelfarr with a Compose override containing:
+Preflight checks local tools, daemon access, Site ownership, credential
+decryptability, and the disposable plan. Live mode tests TUN and starts Gluetun
+with the selected Staging VPN settings before starting any application. Add
+`--vpn-only` to live mode to run the tunnel probe and cleanup by themselves.
+A complete live run starts qBittorrent, Prowlarr, Shelfarr and Audiobookshelf at
+the checkout's pins. The source helper serves the only approved Prowlarr indexer.
+The webseed runs in the disposable Gluetun namespace and the runner reattaches it
+after the verifier's controlled interruption. The verifier uses the normal
+reader request and playback interfaces. It requires fresh zero, two and one
+candidate receipts, observes scheduled retry and operator review, and proves
+torrent retention, import and authenticated playback. Internet Archive has a
+separate warning outcome. The controlled request path uses Open Library work
+metadata, so the live run also needs access to Open Library and public egress
+observation endpoints.
 
-```yaml
-services:
-  shelfarr:
-    environment:
-      MEDIA_STACK_APPROVED_BOOK_SOURCES: homelabbookfixture
-```
+Use a native Linux daemon or the Docker Desktop Unix socket in an integrated
+WSL 2 distribution. Keep the temporary run directory on a writable Linux
+filesystem shared with the daemon. The live run needs Docker access to
+`/dev/net/tun` and the ability to give Gluetun `NET_ADMIN`. It may pull pinned
+images to the local cache. The runner uses fresh accounts, project resources,
+and loopback ports. The Site and Stack Instance select inputs for that project.
+Existing household Environments and Host settings stay in place.
 
-For the example loopback webseed, mount the fixture directory and
-`audiobook-source.py` read-only in a Python 3 container sharing the disposable
-Gluetun network namespace. Run
-`python3 /audiobook-source.py /fixture --seed-only --port 18772` there. Keep
-the webseed available in the current namespace after the initial VPN restart.
-When the source URL is already reachable through the VPN, its HTTP server can
-also serve the generated audio bytes. No firewall change is needed.
+The command prints the run directory. Share `report.json`, the disposable
+`compose.yaml`, and `verification.json` when present. The report records each
+phase, its result and duration, the checkout and pins, and cleanup status.
+A successful preflight or VPN probe confirms only the phases it ran. A full
+proof returns success after all required checks and cleanup finish. The
+verifier's diagnostic codes identify failures without retaining raw service
+logs, session headers, tokens, or public IP addresses.
+
+Use the recorded private run directory to recover from an uncatchable
+interruption or retry incomplete cleanup on the same local Docker daemon.
 
 ```bash
-media-stack verify --environment staging --config /path/to/disposable/media-stack.yaml \
-  --suite promotion --legal-audiobook-fixture "$fixture/legal-audiobook.yaml" --output json
+./bin/media-stack rehearsal cleanup /tmp/media-rehearsal-RUN_ID
 ```
 
-The CLI proves the existing Gluetun interruption and recovery behavior. It
-submits three requests as the regular Shelfarr user, observes the controlled
-source receive each search promptly, checks the missing release's scheduled
-retry, and confirms the two high-confidence candidates wait for review. It
-matches the completed qBittorrent job by info hash, compares the source and
-imported inode, confirms the torrent can still seed, and reads audio from
-Audiobookshelf after a scan. Keep the generated `queries.jsonl` alongside the
-manifest so the verifier can distinguish a successful empty search from a
-source failure. The separate Internet Archive lookup reports unavailability
-as a warning. Test requests and torrent data remain in disposable Staging.
+Cleanup checks the daemon identity and resource ownership and writes
+`cleanup-retry.json`. Preserve the run directory until cleanup completes.
 
 The smoke and Restore Drill suites and content-addressed Verification Artifacts remain planned.
 

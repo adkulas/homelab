@@ -182,3 +182,27 @@ func hasPath(raw, path string) bool {
 	location, err := url.Parse(raw)
 	return err == nil && location.Path == path
 }
+
+// CreateReader provisions an ordinary account through the administrator's
+// user form and verifies that the new account can sign in independently.
+func (c *Client) CreateReader(ctx context.Context, administratorPassword, username, password string) error {
+	if err := c.signIn(ctx, administratorPassword); err != nil {
+		return err
+	}
+	csrf, err := c.formToken(ctx, "/admin/users/new")
+	if err != nil {
+		return err
+	}
+	status, location, _, err := c.request(ctx, http.MethodPost, "/admin/users", csrf, url.Values{
+		"user[name]": {"Rehearsal Reader"}, "user[username]": {username}, "user[role]": {"user"},
+		"user[password]": {password}, "user[password_confirmation]": {password},
+	})
+	if err != nil {
+		return err
+	}
+	if (status != http.StatusFound && status != http.StatusSeeOther) || !hasPath(location, "/admin/users") {
+		return fmt.Errorf("Shelfarr did not create the ordinary reader (HTTP %d)", status)
+	}
+	reader := New(c.base, &c.http)
+	return reader.signInAs(ctx, username, password)
+}

@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -27,6 +26,17 @@ type VerifyRequest struct {
 	legalSeriesFixturePath    string
 	legalAudiobookFixturePath string
 	recoveryFixturePath       string
+	rehearsal                 *rehearsalVerification
+}
+
+// A disposable rehearsal uses the same checks with its already validated plan,
+// in-memory application credentials and hooks around tunnel interruption.
+type rehearsalVerification struct {
+	plan               Plan
+	secrets            environmentSecrets
+	readerPassword     string
+	beforeInterruption func(context.Context) error
+	afterRecovery      func(context.Context) error
 }
 
 type VerifyReport struct {
@@ -90,7 +100,7 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		return report, err
 	}
 	environment := declared.Spec.Environments[request.plan.environment]
-	if environment.SecretScope != nil {
+	if request.rehearsal == nil && environment.SecretScope != nil {
 		if _, err := decryptSelectedEnvironmentSecrets(ctx, request.plan.configPath, environment); err != nil {
 			return report, err
 		}
@@ -107,15 +117,20 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		report.add("VERIFY_SERVER_SELECTION_EMPTY", "VPN server selection", "Declare at least one NordVPN server country.", false)
 		return report, nil
 	}
-	if !runQuiet(ctx, "docker", "run", "--rm", "--device", "/dev/net/tun", "--entrypoint", "/bin/sh", versions.Images["gluetun"], "-c", "test -c /dev/net/tun") {
+	if request.rehearsal == nil && !runQuiet(ctx, "docker", "run", "--rm", "--device", "/dev/net/tun", "--entrypoint", "/bin/sh", versions.Images["gluetun"], "-c", "test -c /dev/net/tun") {
 		report.add("VERIFY_TUN_UNAVAILABLE", "Gluetun TUN device", "Enable /dev/net/tun for the selected Environment and rerun apply.", false)
 		return report, nil
 	}
 	report.add("VERIFY_TUN_AVAILABLE", "Gluetun TUN device", "", true)
 
-	plan, err := engine.Plan(ctx, request.plan)
-	if err != nil {
-		return report, err
+	var plan Plan
+	if request.rehearsal != nil {
+		plan = request.rehearsal.plan
+	} else {
+		plan, err = engine.Plan(ctx, request.plan)
+		if err != nil {
+			return report, err
+		}
 	}
 	healthy, err := gluetunHealthy(ctx, plan)
 	if err != nil {
@@ -146,24 +161,31 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		report.add("VERIFY_EGRESS_LEAKED", "qBittorrent VPN egress", "Stop acquisition and correct the shared-namespace or tunnel configuration before retrying.", false)
 		return report, nil
 	}
-	report.add("VERIFY_VPN_EGRESS", fmt.Sprintf("qBittorrent VPN egress (%s differs from host %s)", tunnelIP, hostIP), "", true)
+	report.add("VERIFY_VPN_EGRESS", "qBittorrent VPN egress differs from Host egress", "", true)
 
 	interrupted := false
 	defer func() {
-		if !interrupted {
+		if !interrupted || request.rehearsal != nil {
 			return
 		}
-		if err := restoreTunnel(context.WithoutCancel(ctx), plan); err != nil && returnError == nil {
+		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 150*time.Second)
+		defer cancel()
+		if err := restoreTunnel(recovery, plan); err != nil && returnError == nil {
 			report.add("VERIFY_RECOVERY_FAILED", "Gluetun and qBittorrent recovery", "Start Gluetun, wait for health, restart qBittorrent, and rerun verification.", false)
 		}
 	}()
+	if request.rehearsal != nil {
+		if err := request.rehearsal.beforeInterruption(ctx); err != nil {
+			return report, err
+		}
+	}
 	if _, err := runDockerCompose(ctx, plan, "stop", "gluetun"); err != nil {
 		report.add("VERIFY_TUNNEL_UNHEALTHY", "controlled Gluetun interruption", "Ensure the selected Environment is running and retry.", false)
 		return report, nil
 	}
 	interrupted = true
-	if leaked, err := namespacePublicIP(ctx, plan); err == nil {
-		report.add("VERIFY_EGRESS_LEAKED", fmt.Sprintf("fail-closed qBittorrent egress (observed %s while Gluetun was stopped)", leaked), "Stop acquisition and correct Gluetun firewall enforcement before retrying.", false)
+	if _, err := namespacePublicIP(ctx, plan); err == nil {
+		report.add("VERIFY_EGRESS_LEAKED", "fail-closed qBittorrent egress while Gluetun was stopped", "Stop acquisition and correct Gluetun firewall enforcement before retrying.", false)
 		return report, nil
 	}
 	report.add("VERIFY_FAIL_CLOSED", "fresh qBittorrent egress while Gluetun is stopped", "", true)
@@ -179,16 +201,24 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		return report, nil
 	}
 	if recoveredIP.Equal(hostIP) {
-		report.add("VERIFY_EGRESS_LEAKED", fmt.Sprintf("recovered qBittorrent egress (observed host address %s)", recoveredIP), "Stop acquisition and correct the shared-namespace or tunnel configuration before retrying.", false)
+		report.add("VERIFY_EGRESS_LEAKED", "recovered qBittorrent egress differs from Host egress", "Stop acquisition and correct the shared-namespace or tunnel configuration before retrying.", false)
 		return report, nil
 	}
 	report.add("VERIFY_TUNNEL_RECOVERED", "tunneled qBittorrent egress recovery", "", true)
-	secrets, err := decryptSelectedEnvironmentSecrets(ctx, request.plan.configPath, environment)
-	if err != nil {
-		report.add("VERIFY_QBITTORRENT_AUTH_FAILED", "stable qBittorrent authentication after recreation", err.Error(), false)
-		return report, nil
+	var secrets environmentSecrets
+	if request.rehearsal != nil {
+		if err := request.rehearsal.afterRecovery(ctx); err != nil {
+			return report, err
+		}
+		secrets = request.rehearsal.secrets
+	} else {
+		secrets, err = decryptSelectedEnvironmentSecrets(ctx, request.plan.configPath, environment)
+		if err != nil {
+			report.add("VERIFY_QBITTORRENT_AUTH_FAILED", "stable qBittorrent authentication after recreation", err.Error(), false)
+			return report, nil
+		}
 	}
-	if err := verifyQBittorrentPeerAuthentication(ctx, versions.Images["qbittorrent"], environment.ProjectName+"_application", environment.Ports.QBittorrent, secrets.QBittorrent); err != nil {
+	if err := verifyQBittorrentPeerAuthentication(ctx, versions.Images["qbittorrent"], environment.ProjectName+"_application", environment.Ports.QBittorrent, secrets.QBittorrent, plan.rehearsal); err != nil {
 		report.add("VERIFY_QBITTORRENT_AUTH_FAILED", "stable qBittorrent authentication after recreation", "Re-run apply to reconcile the declared credential, then verify the application-network alias and canonical port.", false)
 		return report, nil
 	}
@@ -232,7 +262,7 @@ func gluetunHealthy(ctx context.Context, plan Plan) (bool, error) {
 		Health string `json:"Health"`
 		State  string `json:"State"`
 	}
-	if err := json.Unmarshal(bytes.TrimSpace(output), &status); err != nil {
+	if err := decodeGluetunStatus(output, &status); err != nil {
 		return false, fmt.Errorf("decode Gluetun health: %w", err)
 	}
 	return status.State == "running" && status.Health == "healthy", nil

@@ -32,6 +32,7 @@ usage:
   media-stack restore --environment production|staging --backup path [--config path] [--confirm] [--as-restore-drill] [--credentials path] [--output human|json]
   media-stack restore --environment staging --as-restore-drill --credentials path --confirm-integrations [--config path] [--output human|json]
   media-stack verify --environment production|staging [--config path] --suite full|promotion|companions [--legal-fixture path] [--legal-series-fixture path] [--legal-audiobook-fixture path] [--recovery-fixture path] [--output human|json]
+  media-stack rehearsal preflight|live --site name --instance name --scenario audiobook
   media-stack test [--run pattern]`
 
 type operationalFailure struct {
@@ -87,6 +88,8 @@ func run(ctx context.Context, arguments []string) error {
 		return runBackup(ctx, arguments[1:])
 	case "restore":
 		return runRestore(ctx, arguments[1:])
+	case "rehearsal":
+		return runRehearsal(ctx, arguments[1:])
 	case "verify":
 		return runVerify(ctx, arguments[1:])
 	case "test":

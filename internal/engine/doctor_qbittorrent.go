@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -81,17 +82,28 @@ func doctorQBittorrentBootstrap(ctx context.Context, image string, uid, gid int)
 	if err := restarted.Bootstrap(probeContext, declared, func(context.Context) (string, bool, error) { return "", false, nil }, 30*time.Second, time.Second); err != nil {
 		return fmt.Errorf("verify declared credential after restart: %w", err)
 	}
-	if err := verifyQBittorrentPeerAuthentication(probeContext, image, network, port, declared); err != nil {
+	if err := verifyQBittorrentPeerAuthentication(probeContext, image, network, port, declared, nil); err != nil {
 		return err
 	}
 	return nil
 }
 
-func verifyQBittorrentPeerAuthentication(ctx context.Context, image, network string, port int, credentials qbittorrent.Credentials) error {
-	peerInput := []byte(credentials.Username + "\n" + credentials.Password + "\n")
-	peerScript := `IFS= read -r user; IFS= read -r password; base="$1"; jar=$(mktemp); trap 'rm -f "$jar"' EXIT; curl --fail --silent --show-error --referer "$base" -c "$jar" --data-urlencode "username=$user" --data-urlencode "password=$password" "$base/api/v2/auth/login" >/dev/null; curl --fail --silent --show-error --referer "$base" -b "$jar" "$base/api/v2/app/version" >/dev/null`
-	peerArguments := []string{"run", "--rm", "--no-healthcheck", "-i", "--network", network, "--entrypoint", "/bin/sh", image, "-c", peerScript, "probe", fmt.Sprintf("http://qbittorrent:%d", port)}
-	if output, err := dockerOutput(ctx, peerInput, peerArguments...); err != nil {
+func verifyQBittorrentPeerAuthentication(ctx context.Context, image, network string, port int, credentials qbittorrent.Credentials, owner *rehearsalOwner) error {
+	peerInput := url.Values{"username": {credentials.Username}, "password": {credentials.Password}}.Encode()
+	peerScript := `base="$1"; jar=$(mktemp); trap 'rm -f "$jar"' EXIT; curl --fail --silent --show-error --referer "$base" -c "$jar" -H 'Content-Type: application/x-www-form-urlencoded' --data-binary @- "$base/api/v2/auth/login" >/dev/null && curl --fail --silent --show-error --referer "$base" -b "$jar" "$base/api/v2/app/version" >/dev/null`
+	args := []string{"run", "--rm", "--no-healthcheck", "-i", "--network", network, "--entrypoint", "/bin/sh"}
+	var command *exec.Cmd
+	if owner != nil {
+		args = append(args, "--label", rehearsalLabel+"="+owner.RunID, "--name", owner.Project+"-peer")
+	}
+	args = append(args, image, "-c", peerScript, "probe", fmt.Sprintf("http://qbittorrent:%d", port))
+	if owner != nil {
+		command = owner.Daemon.command(ctx, args...)
+	} else {
+		command = exec.CommandContext(ctx, "docker", args...)
+	}
+	command.Stdin = strings.NewReader(peerInput)
+	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("verify declared qBittorrent credential from application-network peer: %w: %s", err, bytes.TrimSpace(output))
 	}
 	return nil
