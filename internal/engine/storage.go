@@ -15,6 +15,7 @@ var dataLayout = []string{
 	"torrents",
 	filepath.Join("torrents", "movies"),
 	filepath.Join("torrents", "series"),
+	filepath.Join("torrents", "books"),
 	"media",
 	filepath.Join("media", "movies"),
 	filepath.Join("media", "series"),

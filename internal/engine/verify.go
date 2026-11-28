@@ -21,11 +21,12 @@ const (
 )
 
 type VerifyRequest struct {
-	plan                   PlanRequest
-	suite                  string
-	legalFixturePath       string
-	legalSeriesFixturePath string
-	recoveryFixturePath    string
+	plan                      PlanRequest
+	suite                     string
+	legalFixturePath          string
+	legalSeriesFixturePath    string
+	legalAudiobookFixturePath string
+	recoveryFixturePath       string
 }
 
 type VerifyReport struct {
@@ -56,6 +57,11 @@ func NewVerifyRequest(workingDirectory, environment, configPath, suite, legalFix
 		}
 	}
 	return VerifyRequest{plan: plan, suite: suite, legalFixturePath: legalFixturePath, legalSeriesFixturePath: legalSeriesFixturePath, recoveryFixturePath: recoveryPath}, nil
+}
+
+func (request VerifyRequest) WithAudiobookFixture(path string) VerifyRequest {
+	request.legalAudiobookFixturePath = path
+	return request
 }
 
 func (report VerifyReport) Failed() bool {
@@ -199,6 +205,10 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		}
 		if !report.Failed() && request.legalSeriesFixturePath != "" {
 			verifyLegalSeries(ctx, plan, declared, request, &report)
+		}
+		if !report.Failed() && request.legalAudiobookFixturePath != "" {
+			verifyLegalAudiobook(ctx, declared, request, secrets, &report)
+			probeAudiobookSource(ctx, &report)
 		}
 	}
 	return report, nil

@@ -37,13 +37,13 @@ func TestReconcileLibraryDiscoveryConvergesPinnedContractFixtures(t *testing.T) 
 			writer.WriteHeader(http.StatusCreated)
 		case "PUT /api/v1/indexer/1":
 			var updated indexer
-			if err := json.NewDecoder(request.Body).Decode(&updated); err != nil || updated.ID != 1 || !updated.Enable {
+			if err := json.NewDecoder(request.Body).Decode(&updated); err != nil || updated.ID != 1 {
 				http.Error(writer, "invalid in-place update", http.StatusBadRequest)
 				return
 			}
 			indexers, _ = json.Marshal([]indexer{updated})
 			mutations = append(mutations, "update internet-archive")
-			writer.WriteHeader(http.StatusOK)
+			writer.WriteHeader(http.StatusAccepted)
 		case "GET /api/v1/applications":
 			_, _ = writer.Write(applications)
 		case "POST /api/v1/applications":
@@ -73,7 +73,7 @@ func TestReconcileLibraryDiscoveryConvergesPinnedContractFixtures(t *testing.T) 
 	if err := client.Ready(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key")
+	changed, err := client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key", []string{"internetarchive"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestReconcileLibraryDiscoveryConvergesPinnedContractFixtures(t *testing.T) 
 	}
 
 	mutations = nil
-	changed, err = client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key")
+	changed, err = client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key", []string{"internetarchive"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestReconcileLibraryDiscoveryConvergesPinnedContractFixtures(t *testing.T) 
 	existing[0].Enable = false
 	existing[0].Tags = []int{7}
 	indexers, _ = json.Marshal(existing)
-	changed, err = client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key")
+	changed, err = client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key", []string{"internetarchive"})
 	if err != nil || !changed || !reflect.DeepEqual(mutations, []string{"update internet-archive"}) {
 		t.Fatalf("reconcile disabled indexer = %v, %v, %v", changed, err, mutations)
 	}
@@ -139,6 +139,14 @@ func TestReconcileLibraryDiscoveryConvergesPinnedContractFixtures(t *testing.T) 
 		t.Fatalf("existing indexer tags changed: %v, %v", existing, err)
 	}
 
+	mutations = nil
+	changed, err = client.ReconcileLibraryDiscovery(context.Background(), "fixture-radarr-api-key", "fixture-sonarr-api-key", nil)
+	if err != nil || !changed || !reflect.DeepEqual(mutations, []string{"update internet-archive"}) {
+		t.Fatalf("reconcile empty catalog = %v, %v, %v", changed, err, mutations)
+	}
+	if err := json.Unmarshal(indexers, &existing); err != nil || existing[0].Enable {
+		t.Fatalf("excluded source was not disabled: %v", err)
+	}
 }
 
 func fieldValues(raw any) map[string]any {

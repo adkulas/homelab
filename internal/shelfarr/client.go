@@ -68,10 +68,6 @@ func (c *Client) Reconcile(ctx context.Context, password, hardcoverToken string)
 	if err := c.signIn(ctx, password); err != nil {
 		return err
 	}
-	csrf, err := c.formToken(ctx, settingsPath)
-	if err != nil {
-		return fmt.Errorf("Shelfarr household sign-in did not grant access to admin settings: %w", err)
-	}
 	settings := url.Values{
 		"settings[open_library_enabled]":     {"true"},
 		"settings[metadata_source]":          {"auto"},
@@ -80,6 +76,14 @@ func (c *Client) Reconcile(ctx context.Context, password, hardcoverToken string)
 	if strings.TrimSpace(hardcoverToken) != "" {
 		settings.Set("settings[hardcover_enabled]", "true")
 		settings.Set("settings[hardcover_api_token]", strings.TrimSpace(hardcoverToken))
+	}
+	return c.saveSettings(ctx, settings)
+}
+
+func (c *Client) saveSettings(ctx context.Context, settings url.Values) error {
+	csrf, err := c.formToken(ctx, settingsPath)
+	if err != nil {
+		return fmt.Errorf("Shelfarr household sign-in did not grant access to admin settings: %w", err)
 	}
 	status, _, body, err := c.request(ctx, http.MethodPatch, settingsPath+"/bulk_update", csrf, settings)
 	if err != nil {
@@ -95,12 +99,16 @@ func (c *Client) Reconcile(ctx context.Context, password, hardcoverToken string)
 }
 
 func (c *Client) signIn(ctx context.Context, password string) error {
+	return c.signInAs(ctx, "household", password)
+}
+
+func (c *Client) signInAs(ctx context.Context, username, password string) error {
 	csrf, err := c.formToken(ctx, "/session/new?local=1")
 	if err != nil {
 		return err
 	}
 	status, _, _, err := c.request(ctx, http.MethodPost, "/session", csrf, url.Values{
-		"username": {"household"}, "password": {password},
+		"username": {username}, "password": {password},
 	})
 	if err != nil {
 		return err

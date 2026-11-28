@@ -179,33 +179,7 @@ spec:
   timeout: 5s
 `), 0o600)
 
-	binDirectory := filepath.Join(temporary, "bin")
-	if err := os.Mkdir(binDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(binDirectory, "sops"), []byte("#!/bin/sh\nprintf 'nordvpn:\n  openvpn:\n    serviceUsername: fixture-user\n    servicePassword: fixture-password\nprofilarr:\n  apiKey: fixture-profilarr-api-key-32-characters\njellyfin:\n  username: household\n  password: fixture-jellyfin-password\nqbittorrent:\n  username: household\n  password: fixture-qbittorrent-password\n'\n"), 0o700)
-	writeFile(t, filepath.Join(binDirectory, "curl"), []byte("#!/bin/sh\nprintf '198.51.100.10\\n'\n"), 0o700)
-	writeFile(t, filepath.Join(binDirectory, "docker"), []byte(`#!/bin/sh
-cat >/dev/null
-case "$*" in
-  "run --rm --device /dev/net/tun --entrypoint /bin/sh "*) exit 0 ;;
-  "compose -f - ps --format json gluetun") printf '{"Health":"healthy","State":"running"}\n'; exit 0 ;;
-  "compose -f - exec -T qbittorrent curl --ipv4 --fail --silent --show-error --max-time 10 "*)
-    count=0
-    [ -f "$VERIFY_PROBE_COUNT" ] && count=$(cat "$VERIFY_PROBE_COUNT")
-    count=$((count + 1))
-    printf '%s' "$count" > "$VERIFY_PROBE_COUNT"
-    [ "$count" -eq 2 ] && exit 28
-    printf '198.51.100.20\n'; exit 0 ;;
-  "compose -f - stop gluetun") exit 0 ;;
-  "compose -f - start gluetun") exit 0 ;;
-  "compose -f - up -d --force-recreate qbittorrent") exit 0 ;;
-  "run --rm --no-healthcheck -i --network media-staging_application --entrypoint /bin/sh "*) exit 0 ;;
-  "compose -f - logs --no-color qbittorrent") printf 'A temporary password is provided for this session: fixture-temporary-password\n'; exit 0 ;;
-  "compose -f - exec -T radarr cat /config/config.xml") printf '<Config><ApiKey>fixture-radarr-api-key</ApiKey></Config>\n'; exit 0 ;;
-  *) exit 99 ;;
-esac
-`), 0o700)
+	binDirectory := verifyFixtureTools(t, temporary)
 
 	command := exec.Command("go", "run", "./cmd/media-stack", "verify",
 		"--environment", "staging", "--config", configPath, "--suite", "promotion",
@@ -251,4 +225,37 @@ esac
 	if !os.SameFile(sourceInfo, importInfo) {
 		t.Fatal("Movie Library import does not share inode identity with qBittorrent source")
 	}
+}
+
+func verifyFixtureTools(t *testing.T, temporary string) string {
+	t.Helper()
+	binDirectory := filepath.Join(temporary, "bin")
+	if err := os.Mkdir(binDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(binDirectory, "sops"), []byte("#!/bin/sh\nprintf 'nordvpn:\n  openvpn:\n    serviceUsername: fixture-user\n    servicePassword: fixture-password\nprofilarr:\n  apiKey: fixture-profilarr-api-key-32-characters\njellyfin:\n  username: household\n  password: fixture-jellyfin-password\nqbittorrent:\n  username: household\n  password: fixture-qbittorrent-password\n'\n"), 0o700)
+	writeFile(t, filepath.Join(binDirectory, "curl"), []byte("#!/bin/sh\ncase \"$*\" in *archive.org*) exit 22 ;; esac\nprintf '198.51.100.10\\n'\n"), 0o700)
+	writeFile(t, filepath.Join(binDirectory, "docker"), []byte(`#!/bin/sh
+cat >/dev/null
+case "$*" in
+  "run --rm --device /dev/net/tun --entrypoint /bin/sh "*) exit 0 ;;
+  "compose -f - ps --format json gluetun") printf '{"Health":"healthy","State":"running"}\n'; exit 0 ;;
+  "compose -f - exec -T qbittorrent curl --ipv4 --fail --silent --show-error --max-time 10 "*)
+    count=0
+    [ -f "$VERIFY_PROBE_COUNT" ] && count=$(cat "$VERIFY_PROBE_COUNT")
+    count=$((count + 1))
+    printf '%s' "$count" > "$VERIFY_PROBE_COUNT"
+    [ "$count" -eq 2 ] && exit 28
+    printf '198.51.100.20\n'; exit 0 ;;
+  "compose -f - stop gluetun") exit 0 ;;
+  "compose -f - start gluetun") exit 0 ;;
+  "compose -f - up -d --force-recreate qbittorrent") exit 0 ;;
+  "run --rm --no-healthcheck -i --network media-staging_application --entrypoint /bin/sh "*) exit 0 ;;
+  "compose -f - logs --no-color qbittorrent") printf 'A temporary password is provided for this session: fixture-temporary-password\n'; exit 0 ;;
+  "compose -f - exec -T radarr cat /config/config.xml") printf '<Config><ApiKey>fixture-radarr-api-key</ApiKey></Config>\n'; exit 0 ;;
+  *) exit 99 ;;
+esac
+`), 0o700)
+
+	return binDirectory
 }

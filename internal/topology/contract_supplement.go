@@ -24,6 +24,7 @@ func topologySupplement(definition serviceDefinition) []contractmodel.Setting {
 		settings = append(settings,
 			contractmodel.Fixed("setup.network", "First-run network", ShelfarrSetupNetwork, "Apply creates the local account on a separate project network.", "initialize"),
 			contractmodel.Fixed("setup.port.publication", "First-run port publication", "127.0.0.1::80", "Apply publishes the Environment LAN port after first-run setup.", "initialize"),
+			contractmodel.Derived("dataMount", "Shared book import filesystem", "selected Environment dataRoot", "Shelfarr sees the torrent source and audiobook library under one mount so it can hardlink imports. Other library paths are masked.", "render"),
 			contractmodel.Fixed("jobs.embedded", "Embedded request worker", true, "Shelfarr runs the Solid Queue worker with the web server.", "render"),
 		)
 	}

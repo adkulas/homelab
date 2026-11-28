@@ -12,6 +12,7 @@ func ConfigurationContract() []contractmodel.Setting {
 		contractmodel.Fixed("savePath", "Default save path", defaultSavePath, "Downloads use the shared hardlink-capable torrent path.", "reconcile"),
 		contractmodel.Fixed("automaticTorrentManagement", "Automatic Torrent Management", true, "Automatic Torrent Management and relocation on torrent, save-path, and category change are enabled.", "reconcile"),
 		contractmodel.Fixed("category.movies", "Movie acquisition category", "movies", "The movies category saves below /data/torrents/movies.", "reconcile"),
+		contractmodel.Fixed("category.books", "Book acquisition category", "books", "The shared ebook and audiobook category saves below /data/torrents/books.", "reconcile"),
 		contractmodel.Fixed("category.series", "Series acquisition category", "series", "The series category saves below /data/torrents/series.", "reconcile"),
 		contractmodel.Fixed("seeding.ratioLimit", "Seeding ratio limit", 1.0, "Seeding stops when ratio 1.0 or the time limit is reached.", "reconcile"),
 		contractmodel.Fixed("seeding.timeLimit", "Seeding time limit", "seven days", "Seeding stops when seven days or the ratio limit is reached.", "reconcile"),

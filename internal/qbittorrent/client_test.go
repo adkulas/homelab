@@ -161,6 +161,7 @@ func TestReconcileAcquisitionPolicyConvergesContractFixture(t *testing.T) {
 	sort.Strings(mutations)
 	wantMutations := []string{
 		"/api/v2/app/setPreferences",
+		"/api/v2/torrents/createCategory:books",
 		"/api/v2/torrents/createCategory:movies",
 		"/api/v2/torrents/createCategory:series",
 	}

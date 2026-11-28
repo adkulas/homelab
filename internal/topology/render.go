@@ -1,6 +1,7 @@
 package topology
 
 import (
+	_ "embed"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/adkulas/homelab/internal/config"
 	"github.com/adkulas/homelab/internal/hardware"
+	"github.com/adkulas/homelab/internal/qbittorrent"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,6 +30,9 @@ type serviceDefinition struct {
 	targetPort   int
 	dataMount    func(string) string
 }
+
+//go:embed shelfarr_policy.rb
+var shelfarrPolicy string
 
 var mandatoryServices = []serviceDefinition{
 	{name: "shelfarr", identity: puidIdentity, configTarget: "/rails/storage", port: func(ports config.Ports) int { return ports.Shelfarr }, targetPort: 80},
@@ -50,10 +55,21 @@ type composeProject struct {
 	Services map[string]composeService `yaml:"services"`
 	Networks map[string]composeNetwork `yaml:"networks"`
 	Secrets  map[string]composeSecret  `yaml:"secrets"`
+	Configs  map[string]composeConfig  `yaml:"configs,omitempty"`
 	Volumes  map[string]composeVolume  `yaml:"volumes"`
 }
 
+type composeConfig struct {
+	Content string `yaml:"content"`
+}
+
+type composeConfigMount struct {
+	Source string `yaml:"source"`
+	Target string `yaml:"target"`
+}
+
 type composeService struct {
+	Configs     []composeConfigMount             `yaml:"configs,omitempty"`
 	Tmpfs       []string                         `yaml:"tmpfs,omitempty"`
 	Image       string                           `yaml:"image"`
 	User        string                           `yaml:"user,omitempty"`
@@ -96,7 +112,7 @@ type composeSecret struct {
 	File string `yaml:"file"`
 }
 
-func Render(defaults config.Defaults, environment config.Environment, vpn config.VPN, images map[string]string, runtimeSecretDirectory string, transcoding hardware.Transcoding, bootRecovery bool) ([]byte, error) {
+func Render(defaults config.Defaults, environment config.Environment, vpn config.VPN, images map[string]string, runtimeSecretDirectory string, transcoding hardware.Transcoding, bootRecovery bool, sources ...config.PublicTorrentSource) ([]byte, error) {
 	if defaults.Timezone == "" {
 		return nil, fmt.Errorf("declared timezone is required")
 	}
@@ -192,8 +208,14 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			networks = nil
 			dependsOn = map[string]composeDependency{"gluetun": {Condition: "service_healthy"}}
 		}
+		var configs []composeConfigMount
 		if definition.name == "shelfarr" {
 			serviceEnvironment["SOLID_QUEUE_IN_PUMA"] = "1"
+			serviceEnvironment["MEDIA_STACK_BOOK_CLIENT_URL"] = qbittorrent.InternalURL(environment.Ports.QBittorrent)
+			serviceEnvironment["MEDIA_STACK_APPROVED_BOOK_SOURCES"] = strings.Join(config.ApprovedPublicTorrentSources(sources), ",")
+			project.Configs = map[string]composeConfig{"shelfarr-book-policy": {Content: shelfarrPolicy}}
+			configs = []composeConfigMount{{Source: "shelfarr-book-policy", Target: "/rails/config/initializers/media_stack_book_policy.rb"}}
+			mounts = append(mounts, environment.DataRoot+":/data")
 		}
 		if definition.name == "profilarr" {
 			envFiles = []composeEnvFile{{Path: filepath.Join(runtimeSecretDirectory, "profilarr.env"), Required: false}}
@@ -207,10 +229,20 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			restart = "on-failure"
 		}
 		var maskedPaths []string
+		if definition.name == "shelfarr" {
+			maskedPaths = []string{
+				"/data/media:ro,noexec,nosuid,nodev",
+				"/data/torrents/movies:ro,noexec,nosuid,nodev",
+				"/data/torrents/series:ro,noexec,nosuid,nodev",
+				"/data/books/calibre:ro,noexec,nosuid,nodev",
+				"/data/books/ebooks/inbox:ro,noexec,nosuid,nodev",
+			}
+		}
 		if definition.name == "sonarr" || definition.name == "radarr" {
 			maskedPaths = []string{"/data/books:ro,noexec,nosuid,nodev"}
 		}
 		project.Services[definition.name] = composeService{
+			Configs:     configs,
 			Tmpfs:       maskedPaths,
 			Image:       reference,
 			User:        user,

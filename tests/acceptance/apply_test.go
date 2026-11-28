@@ -530,6 +530,8 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 	defer jellyfinAPI.Close()
 	shelfarrInitialized := false
 	var shelfarrToken string
+	var shelfarrAcquisitionConfigured bool
+	shelfarrDownloadClients := 0
 	shelfarrAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /session/new":
@@ -567,12 +569,41 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 				fmt.Fprint(w, `<input id="settings_hardcover_enabled" type="checkbox" checked>
 					<input id="settings_hardcover_api_token" type="password" placeholder="********">`)
 			}
+		case "GET /admin/download_clients":
+			if shelfarrDownloadClients > 0 {
+				fmt.Fprint(w, `<table><tr><td>Media Stack Books</td><td><a href="/admin/download_clients/1/edit">Edit</a></td></tr></table>`)
+			}
+		case "GET /admin/download_clients/new", "GET /admin/download_clients/1/edit":
+			fmt.Fprint(w, `<meta name="csrf-token" content="client">`)
+		case "POST /admin/download_clients", "PATCH /admin/download_clients/1":
+			if r.Header.Get("X-CSRF-Token") != "client" ||
+				r.FormValue("download_client[client_type]") != "qbittorrent" ||
+				r.FormValue("download_client[category]") != "books" ||
+				r.FormValue("download_client[download_path]") != "/data/torrents/books" ||
+				r.FormValue("download_client[password]") != "fixture-qbittorrent-password" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			if r.Method == http.MethodPost {
+				shelfarrDownloadClients++
+			}
+			http.Redirect(w, r, "/admin/download_clients", http.StatusFound)
 		case "PATCH /admin/settings/bulk_update":
 			if _, err := r.Cookie("session_id"); err != nil || r.Header.Get("X-CSRF-Token") != "settings" {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			shelfarrToken = r.FormValue("settings[hardcover_api_token]")
+			if token := r.FormValue("settings[hardcover_api_token]"); token != "" {
+				shelfarrToken = token
+			}
+			if r.FormValue("settings[indexer_provider]") == "prowlarr" {
+				shelfarrAcquisitionConfigured = r.FormValue("settings[prowlarr_url]") == "http://prowlarr:9696" &&
+					r.FormValue("settings[auto_approve_requests]") == "true" &&
+					r.FormValue("settings[auto_select_enabled]") == "true" &&
+					r.FormValue("settings[librivox_enabled]") == "false" &&
+					r.FormValue("settings[completed_download_import_mode]") == "hardlink" &&
+					r.FormValue("settings[audiobook_output_path]") == "/data/books/audiobooks"
+			}
 			fmt.Fprint(w, "<turbo-stream>Settings updated successfully.</turbo-stream>")
 		default:
 			http.NotFound(w, r)
@@ -581,6 +612,7 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 	defer shelfarrAPI.Close()
 	audioInitialized := false
 	audioLibrary := false
+	audioWatcherDisabled := true
 	audioAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /status":
@@ -609,7 +641,7 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 				return
 			}
 			if audioLibrary {
-				fmt.Fprint(w, `{"libraries":[{"id":"books","name":"Audiobooks","mediaType":"book","folders":[{"fullPath":"/audiobooks"}]}]}`)
+				fmt.Fprintf(w, `{"libraries":[{"id":"books","name":"Audiobooks","mediaType":"book","folders":[{"fullPath":"/audiobooks"}],"settings":{"disableWatcher":%t}}]}`, audioWatcherDisabled)
 			} else {
 				fmt.Fprint(w, `{"libraries":[]}`)
 			}
@@ -624,6 +656,15 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 				return
 			}
 			audioLibrary = true
+		case "PATCH /api/libraries/books":
+			var update struct{ Settings map[string]bool }
+			if err := json.NewDecoder(r.Body).Decode(&update); err != nil || r.Header.Get("Authorization") != "Bearer fixture-audio-token" {
+				w.WriteHeader(400)
+				return
+			}
+			if disabled, exists := update.Settings["disableWatcher"]; exists {
+				audioWatcherDisabled = disabled
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -1159,7 +1200,15 @@ EOF
 			t.Errorf("runtime secret %s = %q, want selected credential", name, got)
 		}
 	}
-	if preferences["save_path"] != "/data/torrents" || categories["movies"]["savePath"] != "movies" || categories["series"]["savePath"] != "series" {
+	if audioWatcherDisabled {
+		t.Error("apply did not enable the Audiobookshelf library watcher")
+	}
+
+	if !shelfarrAcquisitionConfigured || shelfarrDownloadClients != 1 {
+		t.Error("apply did not configure Shelfarr for automatic Prowlarr torrent acquisition and audiobook import")
+	}
+
+	if preferences["save_path"] != "/data/torrents" || categories["movies"]["savePath"] != "movies" || categories["series"]["savePath"] != "series" || categories["books"]["savePath"] != "books" {
 		t.Errorf("apply did not reconcile qBittorrent acquisition policy: preferences=%v categories=%v", preferences, categories)
 	}
 	if len(rootFolders) != 1 || rootFolders[0]["path"] != "/data/media/movies" {
