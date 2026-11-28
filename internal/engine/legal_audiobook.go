@@ -25,7 +25,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type audiobookWork struct {
+type bookWork struct {
 	WorkID string `yaml:"workId"`
 	Title  string `yaml:"title"`
 	Author string `yaml:"author"`
@@ -35,15 +35,15 @@ type legalAudiobookFixture struct {
 	APIVersion string `yaml:"apiVersion"`
 	Kind       string `yaml:"kind"`
 	Spec       struct {
-		Username            string        `yaml:"username"`
-		Playable            audiobookWork `yaml:"playable"`
-		Missing             audiobookWork `yaml:"missing"`
-		Ambiguous           audiobookWork `yaml:"ambiguous"`
-		ReleaseTitle        string        `yaml:"releaseTitle"`
-		AmbiguousInfoHashes []string      `yaml:"ambiguousInfoHashes,omitempty"`
-		InfoHash            string        `yaml:"infoHash"`
-		Timeout             string        `yaml:"timeout"`
-		SourceLog           string        `yaml:"sourceLog"`
+		Username            string   `yaml:"username"`
+		Playable            bookWork `yaml:"playable"`
+		Missing             bookWork `yaml:"missing"`
+		Ambiguous           bookWork `yaml:"ambiguous"`
+		ReleaseTitle        string   `yaml:"releaseTitle"`
+		AmbiguousInfoHashes []string `yaml:"ambiguousInfoHashes,omitempty"`
+		InfoHash            string   `yaml:"infoHash"`
+		Timeout             string   `yaml:"timeout"`
+		SourceLog           string   `yaml:"sourceLog"`
 	} `yaml:"spec"`
 }
 
@@ -70,7 +70,7 @@ func loadLegalAudiobookFixture(path string) (legalAudiobookFixture, time.Duratio
 	}
 	spec := fixture.Spec
 	seen := map[string]bool{}
-	for _, work := range []audiobookWork{spec.Playable, spec.Missing, spec.Ambiguous} {
+	for _, work := range []bookWork{spec.Playable, spec.Missing, spec.Ambiguous} {
 		if !openLibraryWorkID.MatchString(work.WorkID) || strings.TrimSpace(work.Title) == "" || strings.TrimSpace(work.Author) == "" || seen[work.WorkID] {
 			return fixture, 0, fmt.Errorf("provide three distinct Open Library works with titles and authors")
 		}
@@ -146,7 +146,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 	}
 	var playableRequest string
 	for _, check := range []struct {
-		work    audiobookWork
+		work    bookWork
 		results int
 		notice  string
 		code    string
@@ -175,7 +175,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 			}
 			// The pinned queue's fallback runs every five minutes. Require a
 			// controlled search promptly after submission.
-			if err := pollAudiobook(ctx, time.Now().Add(min(time.Minute, timeout)), func() (bool, error) {
+			if err := pollBook(ctx, time.Now().Add(min(time.Minute, timeout)), func() (bool, error) {
 				return observedFixtureSearch(log, offset, check.work.WorkID, check.results)
 			}); err != nil {
 				sourceMismatch = true
@@ -184,7 +184,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 			if check.notice == "" {
 				return nil
 			}
-			return pollAudiobook(ctx, time.Now().Add(timeout), func() (bool, error) {
+			return pollBook(ctx, time.Now().Add(timeout), func() (bool, error) {
 				review, err := shelf.RequestHasNotice(ctx, path, check.notice)
 				if err != nil || !review || check.results < 2 {
 					return review, err
@@ -211,7 +211,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 	deadline := time.Now().Add(timeout)
 	var torrent qbittorrent.Torrent
 	var files []qbittorrent.TorrentFile
-	err = pollAudiobook(ctx, deadline, func() (bool, error) {
+	err = pollBook(ctx, deadline, func() (bool, error) {
 		var complete bool
 		var err error
 		torrent, files, complete, err = torrents.CompletedBook(ctx, spec.ReleaseTitle, spec.InfoHash)
@@ -223,7 +223,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 	}
 	report.add("VERIFY_AUDIOBOOK_ACQUIRED", "controlled audiobook torrent completed in the books category", "", true)
 
-	err = pollAudiobook(ctx, deadline, func() (bool, error) {
+	err = pollBook(ctx, deadline, func() (bool, error) {
 		return shelf.RequestCompleted(ctx, playableRequest)
 	})
 	if err != nil {
@@ -242,7 +242,7 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 	}
 	var itemID string
 	var hardlinked bool
-	err = pollAudiobook(ctx, deadline, func() (bool, error) {
+	err = pollBook(ctx, deadline, func() (bool, error) {
 		items, err := session.Items(ctx)
 		if err != nil {
 			return false, err
@@ -311,14 +311,14 @@ func observedFixtureSearch(log *os.File, offset int64, workID string, results in
 	return false, lines.Err()
 }
 
-func pollAudiobook(ctx context.Context, deadline time.Time, observe func() (bool, error)) error {
+func pollBook(ctx context.Context, deadline time.Time, observe func() (bool, error)) error {
 	for {
 		matched, err := observe()
 		if matched || err != nil {
 			return err
 		}
 		if !time.Now().Before(deadline) || !waitForMediaPoll(ctx, deadline) {
-			return fmt.Errorf("expected audiobook evidence did not appear before the fixture deadline")
+			return fmt.Errorf("expected book evidence did not appear before the fixture deadline")
 		}
 	}
 }
@@ -368,18 +368,18 @@ func observeAudiobookImport(root string, torrent qbittorrent.Torrent, files []qb
 	case err == nil:
 		return false, false, fmt.Errorf("Shelfarr copied the track even though the filesystem supports hardlinks")
 	case errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.EOPNOTSUPP):
-		sourceDigest, err := audiobookDigest(source)
+		sourceDigest, err := bookDigest(source)
 		if err != nil {
 			return false, false, err
 		}
-		destDigest, err := audiobookDigest(destination)
+		destDigest, err := bookDigest(destination)
 		return sourceDigest == destDigest, false, err
 	default:
 		return false, false, fmt.Errorf("probe audiobook hardlink support: %w", err)
 	}
 }
 
-func audiobookDigest(path string) ([sha256.Size]byte, error) {
+func bookDigest(path string) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	file, err := os.Open(path)
 	if err != nil {
@@ -399,16 +399,18 @@ func (report *VerifyReport) audiobookWarning(code, explanation string) {
 		Environment: report.Environment, Subject: "audiobook verification", Explanation: explanation, Retryable: true})
 }
 
-func probeAudiobookSource(ctx context.Context, report *VerifyReport) {
-	query := url.Values{"q": {`format:("Archive BitTorrent") AND mediatype:audio`}, "rows": {"1"}, "output": {"json"}}
+func probeBookSource(ctx context.Context, report *VerifyReport, codePrefix, kind, mediaType string) {
+	query := url.Values{"q": {`format:("Archive BitTorrent") AND mediatype:` + mediaType}, "rows": {"1"}, "output": {"json"}}
 	output, err := exec.CommandContext(ctx, "curl", "--fail", "--silent", "--max-time", "10", "--max-filesize", "1048576",
 		"https://archive.org/advancedsearch.php?"+query.Encode()).Output()
 	var search struct {
 		Response *struct{ NumFound *int }
 	}
 	if err == nil && json.Unmarshal(output, &search) == nil && search.Response != nil && search.Response.NumFound != nil {
-		report.add("VERIFY_AUDIOBOOK_SOURCE_REACHABLE", "Internet Archive audiobook torrent search endpoint", "", true)
+		report.add(codePrefix+"_REACHABLE", "Internet Archive "+kind+" torrent search endpoint", "", true)
 		return
 	}
-	report.audiobookWarning("VERIFY_AUDIOBOOK_SOURCE_UNAVAILABLE", "Internet Archive search is unavailable. The controlled audiobook proof uses its own source.")
+	report.Diagnostics = append(report.Diagnostics, Diagnostic{Code: codePrefix + "_UNAVAILABLE", Status: "warn", Severity: "warning",
+		Environment: report.Environment, Subject: kind + " verification",
+		Explanation: "Internet Archive search is unavailable. The controlled " + kind + " proof uses its own source.", Retryable: true})
 }

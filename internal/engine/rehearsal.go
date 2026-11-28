@@ -108,7 +108,9 @@ func RunRehearsal(ctx context.Context, options RehearsalOptions) (string, string
 	var scenario rehearsalScenario
 	switch options.Scenario {
 	case "audiobook":
-		scenario = &audiobookRehearsal{}
+		scenario = &bookRehearsal{}
+	case "ebook":
+		scenario = &bookRehearsal{ebooks: true}
 	default:
 		return "", "", fmt.Errorf("unknown rehearsal scenario")
 	}

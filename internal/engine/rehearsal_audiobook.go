@@ -20,34 +20,39 @@ import (
 )
 
 const (
-	audiobookHelperImage = "docker.io/library/python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
-	fixtureSource        = "rehearsal-source"
-	fixtureSeed          = "rehearsal-seed"
-	fixtureDefinition    = "homelabbookfixture"
-	fixtureReader        = "staging_reader"
-	fixtureSourcePort    = "18771"
-	fixtureSeedPort      = "18772"
-	fixtureBase          = "http://" + fixtureSource + ":" + fixtureSourcePort
-	fixtureWebseed       = "http://127.0.0.1:" + fixtureSeedPort
-	fixtureManifest      = "legal-audiobook.yaml"
+	bookHelperImage   = "docker.io/library/python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+	fixtureSource     = "rehearsal-source"
+	fixtureSeed       = "rehearsal-seed"
+	fixtureDefinition = "homelabbookfixture"
+	fixtureReader     = "staging_reader"
+	fixtureSourcePort = "18771"
+	fixtureSeedPort   = "18772"
+	fixtureBase       = "http://" + fixtureSource + ":" + fixtureSourcePort
+	fixtureWebseed    = "http://127.0.0.1:" + fixtureSeedPort
+	fixtureManifest   = "legal-audiobook.yaml"
 )
 
-type audiobookRehearsal struct {
+type bookRehearsal struct {
+	ebooks         bool
+	ebookFixtures  []legalEbookFixture
 	directory      string
 	fixture        legalAudiobookFixture
 	prowlarr       *prowlarr.Client
 	readerPassword string
 }
 
-func (*audiobookRehearsal) services() []string {
+func (scenario *bookRehearsal) services() []string {
+	if scenario.ebooks {
+		return []string{"qbittorrent", "prowlarr", "shelfarr", "calibre-web"}
+	}
 	return []string{"qbittorrent", "prowlarr", "shelfarr", "audiobookshelf"}
 }
 
-func (*audiobookRehearsal) tools() []rehearsalTool {
+func (*bookRehearsal) tools() []rehearsalTool {
 	return []rehearsalTool{{"curl", "Install curl for the verifier's outbound HTTPS observation.", "--version"}}
 }
 
-func (scenario *audiobookRehearsal) configure(run *rehearsal, services map[string]map[string]any, configs map[string]any) error {
+func (scenario *bookRehearsal) configure(run *rehearsal, services map[string]map[string]any, configs map[string]any) error {
 	scenario.directory = filepath.Join(run.working, "fixture")
 	if err := os.Mkdir(scenario.directory, 0o700); err != nil {
 		return blocker("FIXTURE_DIRECTORY_UNAVAILABLE", "Check write access for the controlled audiobook fixture.")
@@ -61,17 +66,14 @@ func (scenario *audiobookRehearsal) configure(run *rehearsal, services map[strin
 	if err := os.WriteFile(scriptPath, script, 0o600); err != nil {
 		return blocker("FIXTURE_GENERATOR_UNAVAILABLE", "Check write access for the controlled audiobook fixture.")
 	}
-	policy, ok := configs["shelfarr-book-policy"].(map[string]any)
-	content, _ := policy["content"].(string)
-	if !ok || content == "" {
-		return blocker("BOOK_POLICY_UNAVAILABLE", "Check the rendered Shelfarr acquisition policy.")
+	if err := run.shareBookConfigs(services["shelfarr"], configs); err != nil {
+		return err
 	}
-	policyPath := filepath.Join(run.working, "shelfarr-book-policy.rb")
-	if err := os.WriteFile(policyPath, []byte(content), 0o644); err != nil {
-		return blocker("BOOK_POLICY_UNAVAILABLE", "Check write access for the rendered Shelfarr policy.")
+	if scenario.ebooks {
+		if err := run.shareBookConfigs(services["calibre-web"], configs); err != nil {
+			return err
+		}
 	}
-	addRehearsalMount(services["shelfarr"], policyPath, "/rails/config/initializers/media_stack_book_policy.rb")
-	delete(services["shelfarr"], "configs")
 	if environment, ok := services["shelfarr"]["environment"].(map[string]any); ok {
 		environment["MEDIA_STACK_APPROVED_BOOK_SOURCES"] = fixtureDefinition
 	} else {
@@ -82,7 +84,7 @@ func (scenario *audiobookRehearsal) configure(run *rehearsal, services map[strin
 
 	for _, name := range []string{fixtureSource, fixtureSeed} {
 		helper := map[string]any{
-			"image":       audiobookHelperImage,
+			"image":       bookHelperImage,
 			"user":        fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 			"environment": map[string]string{"PYTHONDONTWRITEBYTECODE": "1"},
 			"command":     []string{"python3", "/audiobook-source.py", "/fixture"},
@@ -92,6 +94,9 @@ func (scenario *audiobookRehearsal) configure(run *rehearsal, services map[strin
 			helper["networks"] = []string{"application"}
 			helper["volumes"] = append(helper["volumes"].([]any), rehearsalBind(scenario.directory, "/fixture", false))
 			helper["command"] = append(helper["command"].([]string), "--base", fixtureBase, "--webseed", fixtureWebseed, "--username", fixtureReader, "--port", fixtureSourcePort)
+			if scenario.ebooks {
+				helper["command"] = append(helper["command"].([]string), "--ebooks")
+			}
 		} else {
 			helper["network_mode"] = "service:gluetun"
 			addRehearsalMount(helper, scenario.directory, "/fixture")
@@ -99,6 +104,29 @@ func (scenario *audiobookRehearsal) configure(run *rehearsal, services map[strin
 		}
 		services[name] = helper
 	}
+	return nil
+}
+
+// Bind rendered configs explicitly so the rehearsal can use stdin and a
+// private temporary Compose file across daemon contexts.
+func (run *rehearsal) shareBookConfigs(service map[string]any, configs map[string]any) error {
+	mounts, _ := service["configs"].([]any)
+	for _, entry := range mounts {
+		mount, _ := entry.(map[string]any)
+		name, _ := mount["source"].(string)
+		target, _ := mount["target"].(string)
+		definition, _ := configs[name].(map[string]any)
+		content, _ := definition["content"].(string)
+		if name == "" || target == "" || content == "" {
+			return blocker("BOOK_POLICY_UNAVAILABLE", "Check the rendered book application Compose configs.")
+		}
+		file := filepath.Join(run.working, name)
+		if err := os.WriteFile(file, []byte(strings.ReplaceAll(content, "$$", "$")), 0o644); err != nil {
+			return blocker("BOOK_POLICY_UNAVAILABLE", "Check write access for the rendered book application policies.")
+		}
+		addRehearsalMount(service, file, target)
+	}
+	delete(service, "configs")
 	return nil
 }
 
@@ -118,7 +146,7 @@ func (run *rehearsal) appURL(name string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d", run.report.Ports[name])
 }
 
-func (scenario *audiobookRehearsal) start(ctx context.Context, run *rehearsal) error {
+func (scenario *bookRehearsal) start(ctx context.Context, run *rehearsal) error {
 	if err := scenario.createCredentials(run); err != nil {
 		return err
 	}
@@ -134,7 +162,7 @@ func (scenario *audiobookRehearsal) start(ctx context.Context, run *rehearsal) e
 	for _, app := range []struct {
 		name   string
 		target int
-	}{{"prowlarr", 9696}, {"shelfarr", 80}, {"audiobookshelf", 80}} {
+	}{{"prowlarr", 9696}, {"shelfarr", 80}} {
 		run.releasePort(app.name)
 		if err := run.startServices(ctx, app.name); err != nil {
 			return err
@@ -158,7 +186,7 @@ func (scenario *audiobookRehearsal) start(ctx context.Context, run *rehearsal) e
 	return run.startServices(ctx, fixtureSeed)
 }
 
-func (scenario *audiobookRehearsal) createCredentials(run *rehearsal) error {
+func (scenario *bookRehearsal) createCredentials(run *rehearsal) error {
 	passwords := make([]string, 3)
 	for i := range passwords {
 		value, err := randomRehearsalID()
@@ -176,7 +204,7 @@ func (scenario *audiobookRehearsal) createCredentials(run *rehearsal) error {
 	return nil
 }
 
-func (*audiobookRehearsal) startQBittorrent(ctx context.Context, run *rehearsal) error {
+func (*bookRehearsal) startQBittorrent(ctx context.Context, run *rehearsal) error {
 	started, err := qbittorrentContainerStart(ctx, run.plan)
 	if err != nil {
 		return rehearsalFailed("QBITTORRENT_API_UNAVAILABLE", "Docker could not identify the current qBittorrent container startup.")
@@ -194,7 +222,7 @@ func (*audiobookRehearsal) startQBittorrent(ctx context.Context, run *rehearsal)
 	return nil
 }
 
-func (scenario *audiobookRehearsal) startBookApps(ctx context.Context, run *rehearsal, client *http.Client, prowlarrKey string) error {
+func (scenario *bookRehearsal) startBookApps(ctx context.Context, run *rehearsal, client *http.Client, prowlarrKey string) error {
 	shelf := shelfarr.New(run.appURL("shelfarr"), client)
 	setup, err := waitForBookService(ctx, "Shelfarr login", shelf.NeedsSetup)
 	password := run.secrets.Jellyfin.Password
@@ -211,6 +239,16 @@ func (scenario *audiobookRehearsal) startBookApps(ctx context.Context, run *rehe
 		return rehearsalFailed("SHELFARR_ACQUISITION_SETUP_FAILED", "Check Shelfarr's connection settings for the disposable Prowlarr and qBittorrent services.")
 	}
 
+	if scenario.ebooks {
+		return startRehearsalCalibre(ctx, run, client)
+	}
+	run.releasePort("audiobookshelf")
+	if err := run.startServices(ctx, "audiobookshelf"); err != nil {
+		return err
+	}
+	if err := run.checkPorts(ctx, "audiobookshelf", "audiobookshelf", 80); err != nil {
+		return err
+	}
 	audio := audiobookshelf.Client{URL: run.appURL("audiobookshelf"), HTTP: client}
 	initialized, err := waitForBookService(ctx, "Audiobookshelf status", audio.Initialized)
 	creds := audiobookshelf.Credentials{Username: run.secrets.Jellyfin.Username, Password: password}
@@ -220,12 +258,15 @@ func (scenario *audiobookRehearsal) startBookApps(ctx context.Context, run *rehe
 	return nil
 }
 
-func (scenario *audiobookRehearsal) awaitManifest(ctx context.Context) error {
+func (scenario *bookRehearsal) awaitManifest(ctx context.Context) error {
 	bound, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	for {
 		definition, err := os.Stat(filepath.Join(scenario.directory, fixtureDefinition+".yml"))
 		if err == nil && definition.Mode().IsRegular() && definition.Size() > 0 {
+			if scenario.ebooks {
+				return scenario.loadEbookFixtures()
+			}
 			fixture, _, err := loadLegalAudiobookFixture(filepath.Join(scenario.directory, fixtureManifest))
 			if err != nil || fixture.Spec.Username != fixtureReader || len(fixture.Spec.AmbiguousInfoHashes) != 2 {
 				return rehearsalFailed("AUDIOBOOK_FIXTURE_INVALID", "The generated fixture must have the pinned reader and two competing release hashes.")
@@ -244,36 +285,47 @@ type rehearsalReceipt struct {
 	Results int    `json:"results"`
 }
 
-func (scenario *audiobookRehearsal) fixtures(ctx context.Context, run *rehearsal) error {
+func (scenario *bookRehearsal) fixtures(ctx context.Context, run *rehearsal) error {
 	shelf := shelfarr.New(run.appURL("shelfarr"), shelfarrHTTPClient())
-	if err := shelf.CreateReader(ctx, run.secrets.Jellyfin.Password, scenario.fixture.Spec.Username, scenario.readerPassword); err != nil {
+	if err := shelf.CreateReader(ctx, run.secrets.Jellyfin.Password, fixtureReader, scenario.readerPassword); err != nil {
 		return rehearsalFailed("SHELFARR_READER_REJECTED", "Shelfarr did not accept and authenticate the fixture's ordinary account.")
 	}
-	const readinessName = "Homelab Audiobook Fixture"
+	readinessName := "Homelab Audiobook Fixture"
+	if scenario.ebooks {
+		readinessName = "Homelab Ebook Fixture"
+	}
 	if err := scenario.prowlarr.RegisterControlledSource(ctx, fixtureDefinition, readinessName, fixtureBase+"/"); err != nil {
 		return rehearsalFailed("PROWLARR_FIXTURE_UNREACHABLE", "Prowlarr could not test and register the controlled Cardigann source in its empty catalog.")
 	}
-	spec := scenario.fixture.Spec
-	for _, check := range []struct {
-		work   audiobookWork
+	type sourceCheck struct {
+		work   bookWork
 		hashes []string
-	}{
+	}
+	spec := scenario.fixture.Spec
+	checks := []sourceCheck{
 		{work: spec.Missing},
 		{work: spec.Ambiguous, hashes: spec.AmbiguousInfoHashes},
 		{work: spec.Playable, hashes: []string{spec.InfoHash}},
-	} {
+	}
+	if scenario.ebooks {
+		checks = nil
+		for _, fixture := range scenario.ebookFixtures {
+			checks = append(checks, sourceCheck{work: fixture.Spec.Book, hashes: []string{fixture.Spec.InfoHash}})
+		}
+	}
+	for _, check := range checks {
 		// Use a distinct query so this readiness probe cannot satisfy the
 		// verifier's requirement for a fresh receipt after the request.
 		address := fixtureBase + "/search?q=" + url.QueryEscape(check.work.Title+" rehearsal-readiness")
 		output, err := runDockerCompose(ctx, run.plan, "exec", "-T", "prowlarr", "curl", "--fail", "--silent", "--max-time", "10", address)
 		var response struct{ Releases []struct{ Hash string } }
 		if err != nil || json.Unmarshal(output, &response) != nil || response.Releases == nil || len(response.Releases) != len(check.hashes) {
-			return rehearsalFailed("AUDIOBOOK_FIXTURE_MISMATCH", "The source did not return the expected zero, two, and one candidates from Prowlarr's network.")
+			return rehearsalFailed("BOOK_FIXTURE_MISMATCH", "The source did not return the expected candidates from Prowlarr's network.")
 		}
 		seen := map[string]bool{}
 		for _, release := range response.Releases {
 			if seen[release.Hash] || !slices.Contains(check.hashes, release.Hash) {
-				return rehearsalFailed("AUDIOBOOK_FIXTURE_MISMATCH", "A controlled candidate did not match its generated torrent hash.")
+				return rehearsalFailed("BOOK_FIXTURE_MISMATCH", "A controlled candidate did not match its generated torrent hash.")
 			}
 			seen[release.Hash] = true
 		}
@@ -281,25 +333,31 @@ func (scenario *audiobookRehearsal) fixtures(ctx context.Context, run *rehearsal
 	return scenario.seedReady(ctx, run)
 }
 
-func (scenario *audiobookRehearsal) seedReady(ctx context.Context, run *rehearsal) error {
+func (scenario *bookRehearsal) seedReady(ctx context.Context, run *rehearsal) error {
 	bound, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	address := fixtureWebseed + "/" + url.PathEscape(scenario.fixture.Spec.ReleaseTitle)
+	release := scenario.fixture.Spec.ReleaseTitle
+	if scenario.ebooks {
+		release = scenario.ebookFixtures[0].Spec.ReleaseTitle
+	}
+	address := fixtureWebseed + "/" + url.PathEscape(release)
 	for {
 		output, err := runDockerCompose(bound, run.plan, "exec", "-T", "qbittorrent",
 			"curl", "--fail", "--silent", "--max-time", "5", "--range", "0-11", address)
-		if err == nil && len(output) == 12 && string(output[:4]) == "RIFF" && string(output[8:]) == "WAVE" {
+		wav := len(output) == 12 && string(output[:4]) == "RIFF" && string(output[8:]) == "WAVE"
+		epub := len(output) == 12 && string(output[:4]) == "PK\x03\x04"
+		if err == nil && (scenario.ebooks && epub || !scenario.ebooks && wav) {
 			return nil
 		}
 		if !rehearsalPause(bound) {
-			return rehearsalFailed("AUDIOBOOK_WEBSEED_UNREACHABLE", "qBittorrent could not read the synthetic audio from its own Gluetun namespace.")
+			return rehearsalFailed("BOOK_WEBSEED_UNREACHABLE", "qBittorrent could not read the synthetic book from its own Gluetun namespace.")
 		}
 	}
 }
 
-func (scenario *audiobookRehearsal) verify(ctx context.Context, run *rehearsal) (bool, error) {
+func (scenario *bookRehearsal) verify(ctx context.Context, run *rehearsal) (bool, error) {
 	request := VerifyRequest{
-		plan: run.request, suite: "promotion", legalAudiobookFixturePath: filepath.Join(scenario.directory, fixtureManifest),
+		plan: run.request, suite: "promotion",
 		rehearsal: &rehearsalVerification{
 			plan: run.plan, secrets: run.secrets, readerPassword: scenario.readerPassword,
 			beforeInterruption: run.checkVPNPair,
@@ -308,12 +366,16 @@ func (scenario *audiobookRehearsal) verify(ctx context.Context, run *rehearsal) 
 					return err
 				}
 				if _, err := runDockerCompose(ctx, run.plan, "up", "-d", "--no-deps", "--force-recreate", fixtureSeed); err != nil {
-					return rehearsalFailed("AUDIOBOOK_WEBSEED_REATTACH_FAILED", "Docker could not attach the webseed to the recovered Gluetun namespace.")
+					return rehearsalFailed("BOOK_WEBSEED_REATTACH_FAILED", "Docker could not attach the webseed to the recovered Gluetun namespace.")
 				}
 				return scenario.seedReady(ctx, run)
 			},
 		},
 	}
+	if scenario.ebooks {
+		return scenario.verifyEbooks(ctx, run, request)
+	}
+	request.legalAudiobookFixturePath = filepath.Join(scenario.directory, fixtureManifest)
 	report, verifyErr := (localEngine{}).Verify(ctx, request)
 	return scenario.saveVerification(run, report, verifyErr)
 }
@@ -337,7 +399,7 @@ var extraAudiobookChecks = []string{
 	"VERIFY_AUDIOBOOK_SOURCE_REACHABLE",
 }
 
-func (scenario *audiobookRehearsal) saveVerification(run *rehearsal, report VerifyReport, verifyErr error) (bool, error) {
+func (scenario *bookRehearsal) saveVerification(run *rehearsal, report VerifyReport, verifyErr error) (bool, error) {
 	// Keep only fixed diagnostic codes and statuses. Service responses, cookies,
 	// tokens, public addresses and command output never enter retained evidence.
 	type check struct {
@@ -371,7 +433,7 @@ func (scenario *audiobookRehearsal) saveVerification(run *rehearsal, report Veri
 	spec := scenario.fixture.Spec
 	for _, observation := range []struct {
 		code    string
-		work    audiobookWork
+		work    bookWork
 		results int
 	}{
 		{"VERIFY_AUDIOBOOK_RETRY", spec.Missing, 0}, {"VERIFY_AUDIOBOOK_REVIEW", spec.Ambiguous, 2},

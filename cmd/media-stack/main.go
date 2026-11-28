@@ -31,8 +31,8 @@ usage:
   media-stack backup --environment production|staging [--config path] [--label text] [--protect] [--now RFC3339] [--output human|json]
   media-stack restore --environment production|staging --backup path [--config path] [--confirm] [--as-restore-drill] [--credentials path] [--output human|json]
   media-stack restore --environment staging --as-restore-drill --credentials path --confirm-integrations [--config path] [--output human|json]
-  media-stack verify --environment production|staging [--config path] --suite full|promotion|companions [--legal-fixture path] [--legal-series-fixture path] [--legal-audiobook-fixture path] [--recovery-fixture path] [--output human|json]
-  media-stack rehearsal preflight|live --site name --instance name --scenario audiobook
+  media-stack verify --environment production|staging [--config path] --suite full|promotion|companions [--legal-fixture path] [--legal-series-fixture path] [--legal-audiobook-fixture path] [--legal-ebook-fixture path] [--recovery-fixture path] [--output human|json]
+  media-stack rehearsal preflight|live --site name --instance name --scenario audiobook|ebook
   media-stack test [--run pattern]`
 
 type operationalFailure struct {
@@ -117,6 +117,7 @@ func runVerify(ctx context.Context, arguments []string) error {
 	legalFixture := flags.String("legal-fixture", "", "legal movie fixture for Promotion verification")
 	legalSeriesFixture := flags.String("legal-series-fixture", "", "legal series fixture for Promotion verification")
 	legalAudiobookFixture := flags.String("legal-audiobook-fixture", "", "controlled legal audiobook fixture for Staging Promotion verification")
+	legalEbookFixture := flags.String("legal-ebook-fixture", "", "controlled legal ebook fixture for Staging Promotion verification")
 	recoveryFixture := flags.String("recovery-fixture", "", "disposable legal series recovery observation fixture")
 	if err := flags.Parse(arguments); err != nil {
 		return err
@@ -136,8 +137,11 @@ func runVerify(ctx context.Context, arguments []string) error {
 	if *legalAudiobookFixture != "" && (*suite != "promotion" || *environmentName != "staging") {
 		return fmt.Errorf("audiobook verification requires --suite promotion and the Staging Environment")
 	}
-	if *suite == "promotion" && *legalAudiobookFixture == "" && *legalFixture == "" && *legalSeriesFixture == "" && *recoveryFixture == "" {
-		return fmt.Errorf("Promotion verification requires --legal-fixture, --legal-series-fixture, --legal-audiobook-fixture, or --recovery-fixture")
+	if *legalEbookFixture != "" && (*suite != "promotion" || *environmentName != "staging") {
+		return fmt.Errorf("ebook verification requires --suite promotion and the Staging Environment")
+	}
+	if *suite == "promotion" && *legalEbookFixture == "" && *legalAudiobookFixture == "" && *legalFixture == "" && *legalSeriesFixture == "" && *recoveryFixture == "" {
+		return fmt.Errorf("Promotion verification requires --legal-fixture, --legal-series-fixture, --legal-audiobook-fixture, --legal-ebook-fixture, or --recovery-fixture")
 	}
 	if *output != "human" && *output != "json" {
 		return fmt.Errorf("output must be human or json")
@@ -154,7 +158,7 @@ func runVerify(ctx context.Context, arguments []string) error {
 	if err != nil {
 		return err
 	}
-	request = request.WithDeployment(deployment).WithAudiobookFixture(*legalAudiobookFixture)
+	request = request.WithDeployment(deployment).WithAudiobookFixture(*legalAudiobookFixture).WithEbookFixture(*legalEbookFixture)
 	report, err := engine.New().Verify(ctx, request)
 	if err != nil {
 		return operationalFailure{cause: err}

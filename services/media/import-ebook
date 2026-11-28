@@ -1,37 +1,235 @@
 #!/usr/bin/env python3
-"""Publish one completed EPUB from the Environment's ready directory."""
+"""Publish a completed EPUB as a separate copy in Calibre's watched inbox."""
+
 import argparse
+from contextlib import contextmanager
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
+import time
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("epub", type=Path, help="path to books/ebooks/ready/<book>.epub")
-source = parser.parse_args().epub.absolute()
-ready = source.parent
-inbox = ready.parent / "inbox"
-if ready.name != "ready" or source.suffix.lower() != ".epub" or source.is_symlink() or not source.is_file():
-    parser.error("select a completed regular EPUB in the ready directory")
-if not inbox.is_dir() or ready.stat().st_dev != inbox.stat().st_dev:
-    parser.error("ready and inbox must be sibling directories on one filesystem")
 
-# Stage the copy outside the watcher. Serialize publishers so a second copy
-# cannot overwrite a book that is still waiting for Calibre to ingest it.
-with tempfile.NamedTemporaryFile(dir=ready, delete=False) as staged:
-    temp = Path(staged.name)
-try:
-    shutil.copyfile(source, temp)
-    if temp.stat().st_size == 0:
-        parser.error("the EPUB is empty")
-    temp.chmod(0o640)
-    dest = inbox / source.name
-    with (ready / ".publish.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if os.path.lexists(dest):
-            parser.error("a copy is already in the inbox")
-        temp.rename(dest)
-finally:
-    temp.unlink(missing_ok=True)
-print("Published. Keep the ready source until Calibre-Web shows EPUB and AZW3 on one record.")
+OTHER_EBOOK_FORMATS = {".pdf", ".mobi", ".azw", ".azw3", ".cbz", ".cbr", ".djvu"}
+
+
+class IntakeError(Exception):
+    pass
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def file_stamp(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def stage_epub(source, staged):
+    if source.suffix.lower() != ".epub":
+        raise IntakeError("select a completed regular EPUB in ready")
+    digest = hashlib.sha256()
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as original:
+        before = os.fstat(original.fileno())
+        if not stat.S_ISREG(before.st_mode) or not before.st_size:
+            raise IntakeError("select a completed nonempty regular EPUB in ready")
+        with staged.open("xb") as copy:
+            for block in iter(lambda: original.read(1 << 20), b""):
+                copy.write(block)
+                digest.update(block)
+            if file_stamp(before) != file_stamp(os.fstat(original.fileno())):
+                raise IntakeError("ready source changed while copying; wait for the completed EPUB")
+            os.fchmod(copy.fileno(), 0o640)
+            copy.flush()
+            os.fsync(copy.fileno())
+    return digest.hexdigest()
+
+
+class Intake:
+    def __init__(self, ebooks):
+        self.ready = ebooks / "ready"
+        self.inbox = ebooks / "inbox"
+        self.state = ebooks / ".intake"
+        if not self.ready.is_dir() or not self.inbox.is_dir():
+            raise IntakeError("ready and inbox must be sibling directories on one filesystem")
+        self.state.mkdir(mode=0o750, exist_ok=True)
+        if self.state.is_symlink() or self.inbox.is_symlink():
+            raise IntakeError("inbox and .intake must be real directories")
+        if self.state.stat().st_dev != self.inbox.stat().st_dev:
+            raise IntakeError("inbox and .intake must be on one filesystem")
+        self.seen = {}
+        self.errors = {}
+
+    @contextmanager
+    def locked(self):
+        with (self.state / "publish.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def publish(self, staged, destination):
+        if os.path.lexists(destination):
+            raise IntakeError("inbox destination already exists; inspect it and clear the obstruction after Calibre has stopped processing it")
+        staged.rename(destination)
+        sync_directory(destination.parent)
+        sync_directory(staged.parent)
+
+    def publish_owned(self, source):
+        if source.parent != self.ready:
+            raise IntakeError("select a completed regular EPUB directly in ready")
+        with self.locked(), tempfile.TemporaryDirectory(dir=self.state, prefix=".copy-") as tmp:
+            staged = Path(tmp) / "staged"
+            stage_epub(source, staged)
+            self.publish(staged, self.inbox / source.name)
+
+    def retry(self, source):
+        if source.parent.parent.parent != self.ready or source.parent.is_symlink() or source.parent.parent.is_symlink():
+            raise IntakeError("select a completed Shelfarr EPUB under ready/author/title")
+        with self.locked():
+            self.register(source, retry=True)
+
+    def register(self, source, retry=False):
+        # The directory and a complete staged copy become visible together.
+        # The inbox rename consumes staged as the handoff receipt. After a
+        # restart, a pending rename resumes and a consumed copy stays delivered.
+        with tempfile.TemporaryDirectory(dir=self.state, prefix=".copy-") as tmp:
+            job = Path(tmp) / "job"
+            job.mkdir(mode=0o750)
+            digest = stage_epub(source, job / "staged")
+            receipt = self.state / digest
+            if receipt.exists():
+                if retry and not (receipt / "staged").exists():
+                    if os.path.lexists(self.inbox / f"shelfarr-{digest}.epub"):
+                        raise IntakeError("a copy is already in the inbox")
+                    (job / "staged").rename(receipt / "staged")
+                    sync_directory(receipt)
+                return
+            with (job / "source").open("w", encoding="utf-8") as name:
+                name.write(str(source.relative_to(self.ready)))
+                name.flush()
+                os.fsync(name.fileno())
+            sync_directory(job)
+            job.rename(receipt)
+            sync_directory(self.state)
+
+    def report_error(self, key, error, errors):
+        message = f"ebook intake failed {key}: {error}. Kept the ready source; intake will retry."
+        errors[key] = message
+        if self.errors.get(key) != message:
+            print(message, flush=True)
+
+    def entries(self, path, errors):
+        try:
+            return list(path.iterdir())
+        except OSError as error:
+            self.report_error(repr(str(path)), error, errors)
+            return ()
+
+    def scan(self):
+        seen, errors = {}, {}
+        with self.locked():
+            # Only this lock's owner can have created a staging directory.
+            for abandoned in self.state.glob(".copy-*"):
+                if abandoned.is_dir() and not abandoned.is_symlink():
+                    shutil.rmtree(abandoned)
+            # Shelfarr atomically publishes the final leaf under author/title.
+            # Top-level ready files still use the explicit owned EPUB command.
+            for author in self.entries(self.ready, errors):
+                if author.name.startswith(".") or not author.is_dir() or author.is_symlink():
+                    continue
+                for title in self.entries(author, errors):
+                    if title.name.startswith(".") or not title.is_dir() or title.is_symlink():
+                        continue
+                    self.scan_book(title, seen, errors)
+            for job in self.entries(self.state, errors):
+                self.publish_job(job, errors)
+        self.seen, self.errors = seen, errors
+
+    def scan_book(self, title, seen, errors):
+        other = []
+        has_epub = False
+        for source in self.entries(title, errors):
+            ext = source.suffix.lower()
+            if source.name.startswith(".") or ext not in OTHER_EBOOK_FORMATS | {".epub"}:
+                continue
+            try:
+                info = source.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                if ext != ".epub":
+                    other.append(source)
+                    continue
+                has_epub = True
+                stamp = file_stamp(info)
+                if self.seen.get(source) != stamp:
+                    self.register(source)
+                seen[source] = stamp
+            except (OSError, IntakeError) as error:
+                self.report_error(repr(str(source.relative_to(self.ready))), error, errors)
+        if other and not has_epub:
+            key = repr(str(title.relative_to(self.ready)))
+            self.report_error(key, "Shelfarr did not supply an EPUB; select a DRM-free EPUB release", errors)
+
+    def publish_job(self, job, errors):
+        staged = job / "staged"
+        name = f"shelfarr-{job.name}.epub"
+        source = ""
+        try:
+            if not staged.is_file():
+                return
+            source = (job / "source").read_text(encoding="utf-8")
+            self.publish(staged, self.inbox / name)
+            print(f"ebook intake published [{job.name}] {source!r} to {name}", flush=True)
+        except (OSError, UnicodeError, IntakeError) as error:
+            self.report_error(f"[{job.name}] {source!r}", error, errors)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--watch", type=Path, metavar="EBOOKS", help="watch Shelfarr's ready tree")
+    mode.add_argument("--retry", type=Path, metavar="EPUB", help="retry a completed Shelfarr EPUB after correcting an import error")
+    mode.add_argument("--scan", type=Path, metavar="EBOOKS", help="run one pass of the Shelfarr intake")
+    mode.add_argument("epub", nargs="?", type=Path, help="path to books/ebooks/ready/<book>.epub")
+    args = parser.parse_args()
+    try:
+        if args.epub:
+            source = args.epub.absolute()
+            intake = Intake(source.parent.parent)
+            intake.publish_owned(source)
+            print("Published. Keep the ready source until Calibre-Web shows EPUB and AZW3 on one record.")
+        elif args.retry:
+            source = args.retry.absolute()
+            Intake(source.parent.parent.parent.parent).retry(source)
+            print("EPUB queued. Check the Calibre-Web record and logs for the import result.")
+        elif args.scan:
+            Intake(args.scan).scan()
+        elif args.watch:
+            intake = None
+            last_error = None
+            while True:
+                try:
+                    if intake is None:
+                        intake = Intake(args.watch)
+                    intake.scan()
+                    last_error = None
+                except (OSError, IntakeError) as error:
+                    if str(error) != last_error:
+                        print(f"ebook intake failed: {error}. Check ready, inbox, and .intake storage and permissions; intake will retry.", flush=True)
+                        last_error = str(error)
+                time.sleep(5)
+        else:
+            parser.error("provide an owned EPUB, --retry EPUB, --watch EBOOKS or --scan EBOOKS")
+    except (OSError, IntakeError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

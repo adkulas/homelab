@@ -41,6 +41,7 @@ func bookAcquisitionSettings() map[string]string {
 		"completed_download_import_mode":   "hardlink",
 		"audiobook_output_path":            "/data/books/audiobooks",
 		"audiobook_path_template":          "{author}/{series/}{title}",
+		"ebook_path_template":              "{author}/{title}",
 		"ebook_output_path":                "/data/books/ebooks/ready",
 	}
 }

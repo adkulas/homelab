@@ -1,0 +1,85 @@
+#!/lsiopy/bin/python
+"""Keep a Shelfarr inbox replay on the same Calibre record across process restarts."""
+
+import fcntl
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+
+
+CALIBREDB = "/usr/bin/calibredb"
+LIBRARY = Path("/calibre-library")
+STAGING = Path("/config/.cwa_conversion_tmp/staging")
+IDENTIFIER = "homelab_epub"
+MANAGED_NAME = re.compile(r"shelfarr-([0-9a-f]{64})\.(?:epub|azw3)")
+
+
+def managed_call(args):
+    if len(args) == 5 and args[0] == "add" and args[2] == "--automerge":
+        path = Path(args[1])
+    elif len(args) == 4 and args[0] == "add_format":
+        path = Path(args[2])
+    else:
+        return None
+    return MANAGED_NAME.fullmatch(path.name) if path.parent == STAGING else None
+
+
+def catalog_path(args):
+    option, separator, location = args[-1].partition("=")
+    if option != "--library-path" or not separator or not location:
+        raise ValueError("managed EPUB import requires a Calibre library path")
+    library = Path(location).resolve()
+    catalog = Path(os.environ.get("CALIBRE_OVERRIDE_DATABASE_PATH") or library / "metadata.db").resolve()
+    if not library.is_relative_to(LIBRARY) or not catalog.is_relative_to(LIBRARY) or catalog.name != "metadata.db":
+        raise ValueError("managed EPUBs must use the declared library and catalog under /calibre-library")
+    return catalog
+
+
+def book_id(catalog, digest):
+    # Only Calibre writes its library. The identifier and initial record are
+    # committed together by calibredb, even if CWA stops before retaining EPUB.
+    with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as database:
+        records = database.execute(
+            "SELECT book FROM identifiers WHERE type = ? AND val = ?",
+            (IDENTIFIER, digest),
+        ).fetchall()
+    if len(records) > 1:
+        raise ValueError("multiple records have this EPUB identifier; resolve them in Calibre-Web")
+    return records[0][0] if records else None
+
+
+def run(args, digest):
+    with open("/config/media-stack-ebook-catalog.lock", "a", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        record = book_id(catalog_path(args), digest)
+        if args[0] == "add_format":
+            # The upstream watcher falls back to the last modified book if
+            # Calibre failed to add the converted format. Guard that fallback.
+            if record is None or str(record) != args[1]:
+                raise ValueError("the EPUB does not identify the destination record; check the preceding Calibre import error")
+            return subprocess.call([CALIBREDB, *args])
+        if record is None:
+            return subprocess.call([
+                CALIBREDB, "add", args[1], "--automerge", "disabled", "--duplicates",
+                "--identifier", f"{IDENTIFIER}:{digest}", args[-1],
+            ])
+        result = subprocess.call([CALIBREDB, "add_format", str(record), args[1], args[-1]])
+        if result == 0:
+            # CWA reads this ID to attach the saved original to the same book.
+            print(f"Merged book ids: {record}")
+        return result
+
+
+if __name__ == "__main__":
+    arguments = sys.argv[1:]
+    try:
+        match = managed_call(arguments)
+        if match is None:
+            os.execv(CALIBREDB, [CALIBREDB, *arguments])
+        sys.exit(run(arguments, match[1]))
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(f"ebook intake Calibre import: {error}", file=sys.stderr)
+        sys.exit(1)

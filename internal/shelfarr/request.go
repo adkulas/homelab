@@ -12,9 +12,17 @@ import (
 	"golang.org/x/net/html"
 )
 
-var audiobookRequestPath = regexp.MustCompile(`^/requests/[1-9][0-9]*$`)
+var bookRequestPath = regexp.MustCompile(`^/requests/[1-9][0-9]*$`)
 
 func (c *Client) RequestAudiobook(ctx context.Context, username, password, workID, title, author string) (string, error) {
+	return c.requestBook(ctx, username, password, workID, title, author, "audiobook")
+}
+
+func (c *Client) RequestEbook(ctx context.Context, username, password, workID, title, author string) (string, error) {
+	return c.requestBook(ctx, username, password, workID, title, author, "ebook")
+}
+
+func (c *Client) requestBook(ctx context.Context, username, password, workID, title, author, format string) (string, error) {
 	if err := c.signInAs(ctx, username, password); err != nil {
 		return "", err
 	}
@@ -24,15 +32,15 @@ func (c *Client) RequestAudiobook(ctx context.Context, username, password, workI
 	}
 	status, location, _, err := c.request(ctx, http.MethodPost, "/requests", csrf, url.Values{
 		"work_id": {workID}, "title": {title}, "author": {author},
-		"book_type": {"audiobook"}, "content_kind": {"book"},
+		"book_type": {format}, "content_kind": {"book"},
 	})
 	if err != nil {
 		return "", err
 	}
 	path, err := url.Parse(location)
-	if err != nil || path.RawQuery != "" || !audiobookRequestPath.MatchString(path.Path) ||
+	if err != nil || path.RawQuery != "" || !bookRequestPath.MatchString(path.Path) ||
 		(status != http.StatusFound && status != http.StatusSeeOther) {
-		return "", fmt.Errorf("Shelfarr did not create an audiobook request (HTTP %d)", status)
+		return "", fmt.Errorf("Shelfarr did not create the %s request (HTTP %d)", format, status)
 	}
 	return path.Path, nil
 }
@@ -99,7 +107,7 @@ func (c *Client) RequestCompleted(ctx context.Context, path string) (bool, error
 }
 
 func (c *Client) requestDetail(ctx context.Context, path string) (string, error) {
-	if !audiobookRequestPath.MatchString(path) {
+	if !bookRequestPath.MatchString(path) {
 		return "", fmt.Errorf("invalid Shelfarr request path")
 	}
 	status, _, body, err := c.request(ctx, http.MethodGet, path, "", nil)

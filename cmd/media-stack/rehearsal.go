@@ -24,7 +24,7 @@ func runRehearsal(ctx context.Context, args []string) error {
 		return nil
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "live") {
-		return fmt.Errorf("usage: media-stack rehearsal preflight|live --site NAME --instance NAME --scenario audiobook; media-stack rehearsal cleanup RUN_DIRECTORY")
+		return fmt.Errorf("usage: media-stack rehearsal preflight|live --site NAME --instance NAME --scenario audiobook|ebook; media-stack rehearsal cleanup RUN_DIRECTORY")
 	}
 	if err := rejectRepeatedRehearsalSelection(args[1:]); err != nil {
 		return err
@@ -47,8 +47,8 @@ func runRehearsal(ctx context.Context, args []string) error {
 	if *environment != "staging" {
 		return fmt.Errorf("rehearsal requires Staging")
 	}
-	if !rehearsalSelection.MatchString(*site) || !rehearsalSelection.MatchString(*instance) || *scenario != "audiobook" {
-		return fmt.Errorf("select a valid Site, Stack Instance and rehearsal scenario (audiobook)")
+	if !rehearsalSelection.MatchString(*site) || !rehearsalSelection.MatchString(*instance) || (*scenario != "audiobook" && *scenario != "ebook") {
+		return fmt.Errorf("select a valid Site, Stack Instance and rehearsal scenario (audiobook or ebook)")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
