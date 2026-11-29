@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = Path(os.environ.get('TRAEFIK_TEST_REPOSITORY', '/repository'))
 TASKS = ROOT / 'sites/home/hosts/homelab/ansible'
 
@@ -18,6 +20,29 @@ def command(*args, ok=True):
     if ok and result.returncode:
         raise AssertionError(result.stdout)
     return result
+
+
+class Homepage(unittest.TestCase):
+    def test_book_links_render_without_widget_credentials(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            services = Path(temporary) / 'services.yaml'
+            template = TASKS / 'templates/homepage-services.yaml.j2'
+            command('ansible', 'localhost', '-i', 'localhost,', '-c', 'local',
+                    '-m', 'ansible.builtin.template', '-a', f'src={template} dest={services}',
+                    '-e', json.dumps({'host_homepage_credentials': {},
+                                      'host_homepage_qbittorrent_configured': False}))
+            groups = yaml.safe_load(services.read_text())
+
+        media, = [group['Media'] for group in groups if 'Media' in group]
+        for name, url in {
+            'Request Books': 'http://shelfarr.home',
+            'Audiobooks': 'http://audiobookshelf.home',
+            'Ebooks': 'http://calibre-web.home',
+        }.items():
+            with self.subTest(card=name):
+                card, = [entry[name] for entry in media if name in entry]
+                self.assertEqual(card['href'], url)
+                self.assertNotIn('widget', card)
 
 
 class Deployment(unittest.TestCase):

@@ -84,10 +84,13 @@ Technitium's existing HTTPS listeners with their Host certificates. Administrato
 to trust the [home CA](../../services/network/docs/management-https.md) and have access through
 the existing management firewall rules.
 
-Open [Homepage](http://homepage.home) on the LAN for the seven Production media
-links and both Technitium consoles. The
-[Homepage deployment guide](hosts/homelab/README.md#homepage-deployment)
-describes its separate sign-in and optional media widgets.
+Open [Homepage](http://homepage.home) on the LAN for the Production media
+links and both Technitium consoles. Request Books opens Shelfarr, Audiobooks
+opens Audiobookshelf, and Ebooks opens Calibre-Web. These three cards always
+link to the primary Production hostnames and need no widget credentials. Follow
+the [Homepage deployment guide](hosts/homelab/README.md#homepage-deployment) for
+the dashboard and the [book Promotion checks](../../services/media/README.md#book-promotion-readiness)
+for the LAN, remote, and physical-device evidence.
 
 Houndarr and Cleanuparr are administered through Host loopback ports and have no Traefik routes or DNS records.
 Production uses ports 8877 and 11011; Staging uses 18877 and 21011. Use the SSH tunnel described in the

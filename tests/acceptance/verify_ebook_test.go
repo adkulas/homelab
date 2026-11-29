@@ -15,14 +15,23 @@ import (
 )
 
 func TestPromotionVerifyEbookDownloadsBothFormats(t *testing.T) {
-	verifyEbookFixture(t, false)
+	verifyEbookFixture(t, ebookVerificationFixture{})
 }
 
 func TestPromotionVerifyEbookRecoversBlockedImportAfterRestart(t *testing.T) {
-	verifyEbookFixture(t, true)
+	verifyEbookFixture(t, ebookVerificationFixture{retry: true})
 }
 
-func verifyEbookFixture(t *testing.T, retry bool) {
+func TestPromotionVerifyEbookFailsOnBrokenDownloadDespiteSourceOutage(t *testing.T) {
+	verifyEbookFixture(t, ebookVerificationFixture{brokenDownload: true})
+}
+
+type ebookVerificationFixture struct {
+	retry          bool
+	brokenDownload bool
+}
+
+func verifyEbookFixture(t *testing.T, fixture ebookVerificationFixture) {
 	t.Helper()
 	temp := t.TempDir()
 	root := filepath.Join(temp, "data")
@@ -74,7 +83,7 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 			writeFile(t, receipt, []byte("{\"workId\":\"OL1W\",\"results\":1}\n"), 0600)
 			writeFile(t, torrent, []byte(epub), 0640)
 			writeFile(t, ready, []byte(epub), 0640)
-			if retry {
+			if fixture.retry {
 				if err := scan(); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
@@ -104,7 +113,7 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 			switch r.URL.Path {
 			case "/opds/search":
 				fmt.Fprint(w, "<feed>")
-				if retry && requested.Load() {
+				if fixture.retry && requested.Load() {
 					if err := scan(); err != nil {
 						http.Error(w, err.Error(), 500)
 						return
@@ -124,7 +133,7 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 						records = 1
 					}
 				}
-				if !retry && requested.Load() {
+				if !fixture.retry && requested.Load() {
 					records = 1
 				}
 				for i := range records {
@@ -136,6 +145,10 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 				fmt.Fprint(w, epub)
 			case "/opds/download/42/azw3/":
 				downloaded.Add(1)
+				if fixture.brokenDownload {
+					fmt.Fprint(w, "invalid Kindle download")
+					return
+				}
 				fmt.Fprint(w, strings.Repeat("\x00", 60)+"BOOKMOBI"+"fixture content")
 			}
 		default:
@@ -157,9 +170,9 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 	writeFile(t, configPath, []byte(declared), 0600)
 	writeFile(t, filepath.Join(temp, "secrets/staging.sops.yaml"), []byte("encrypted: true\n"), 0600)
 	fixturePath := filepath.Join(temp, "legal-ebook.yaml")
-	writeFile(t, fixturePath, []byte(fmt.Sprintf("apiVersion: homelab.media-stack/legal-ebook/v1alpha1\nkind: LegalEbookFixture\nspec:\n  username: staging_reader\n  book: {workId: OL1W, title: Fixture Book, author: Fixture Author}\n  releaseTitle: fixture.epub\n  infoHash: %s\n  sha256: %x\n  timeout: 10s\n  sourceLog: queries.jsonl\n  exerciseRetry: %t\n", hash, digest, retry)), 0600)
+	writeFile(t, fixturePath, []byte(fmt.Sprintf("apiVersion: homelab.media-stack/legal-ebook/v1alpha1\nkind: LegalEbookFixture\nspec:\n  username: staging_reader\n  book: {workId: OL1W, title: Fixture Book, author: Fixture Author}\n  releaseTitle: fixture.epub\n  infoHash: %s\n  sha256: %x\n  timeout: 10s\n  sourceLog: queries.jsonl\n  exerciseRetry: %t\n", hash, digest, fixture.retry)), 0600)
 	bin := verifyFixtureTools(t, temp)
-	if retry {
+	if fixture.retry {
 		docker := filepath.Join(bin, "docker")
 		if err := os.Rename(docker, docker+".base"); err != nil {
 			t.Fatal(err)
@@ -178,9 +191,9 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 		"--suite", "promotion", "--legal-ebook-fixture", fixturePath, "--output", "json")
 	command.Dir = repositoryRoot(t)
 	command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "VERIFY_PROBE_COUNT="+filepath.Join(temp, "probe-count"), "EBOOK_LOG="+logPath, "EBOOK_RESTARTS="+restartPath, "EBOOK_SCRIPT="+script, "EBOOK_ROOT="+ebooks)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ebook Promotion proof failed: %v\n%s", err, output)
+	output, err := command.Output()
+	if (err != nil) != fixture.brokenDownload {
+		t.Fatalf("unexpected ebook Promotion exit: %v\n%s", err, output)
 	}
 	var report struct {
 		Diagnostics []struct{ Code, Status string }
@@ -188,21 +201,35 @@ func verifyEbookFixture(t *testing.T, retry bool) {
 	if err := json.Unmarshal(output, &report); err != nil {
 		t.Fatalf("decode ebook verification: %v\n%s", err, output)
 	}
-	passed := map[string]bool{}
+	statuses := map[string]string{}
 	for _, check := range report.Diagnostics {
-		passed[check.Code] = check.Status == "pass"
+		statuses[check.Code] = check.Status
 	}
-	for _, code := range []string{"VERIFY_FAIL_CLOSED", "VERIFY_EBOOK_REQUEST", "VERIFY_EBOOK_ACQUIRED", "VERIFY_EBOOK_FORMATS", "VERIFY_EBOOK_SEED_AVAILABLE"} {
-		if !passed[code] {
+	if statuses["VERIFY_EBOOK_SOURCE_UNAVAILABLE"] != "warn" {
+		t.Errorf("expected Internet Archive warning\n%s", output)
+	}
+	for _, code := range []string{"VERIFY_FAIL_CLOSED", "VERIFY_EBOOK_REQUEST", "VERIFY_EBOOK_ACQUIRED"} {
+		if statuses[code] != "pass" {
 			t.Errorf("%s did not pass\n%s", code, output)
 		}
 	}
-	if retry {
+	if fixture.brokenDownload {
+		if statuses["VERIFY_EBOOK_FORMATS_FAILED"] != "fail" || statuses["VERIFY_EBOOK_FORMATS"] != "" || downloaded.Load() < 2 {
+			t.Fatalf("invalid AZW3 download did not fail verification\n%s", output)
+		}
+		return
+	}
+	for _, code := range []string{"VERIFY_EBOOK_FORMATS", "VERIFY_EBOOK_SEED_AVAILABLE"} {
+		if statuses[code] != "pass" {
+			t.Errorf("%s did not pass\n%s", code, output)
+		}
+	}
+	if fixture.retry {
 		if ingestions.Load() != 2 {
 			t.Fatalf("expected original ingest and startup inbox replay, got %d", ingestions.Load())
 		}
 		for _, code := range []string{"VERIFY_EBOOK_IMPORT_FAILURE_OBSERVED", "VERIFY_EBOOK_IMPORT_RETRIED", "VERIFY_EBOOK_NO_DUPLICATE"} {
-			if !passed[code] {
+			if statuses[code] != "pass" {
 				t.Errorf("%s did not pass\n%s", code, output)
 			}
 		}

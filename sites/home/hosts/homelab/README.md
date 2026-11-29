@@ -348,9 +348,12 @@ the widget and its transfer summary container.
 Verify the links-only deployment before adding keys. In a private browser
 window, confirm that both the dashboard and `/api/services` redirect to sign-in.
 A signed-out widget request to `/api/services/proxy` should also redirect to
-sign-in. Sign in with the Homepage password and open all seven Production media
-links plus the primary and secondary Technitium links. The Technitium links
-redirect to the existing HTTPS consoles and keep their existing access controls.
+sign-in. Sign in with the Homepage password and open the Production media
+links plus the primary and secondary Technitium links. In the Media group,
+check that Request Books, Audiobooks, and Ebooks still render without widget
+keys and open `http://shelfarr.home`, `http://audiobookshelf.home`, and
+`http://calibre-web.home`. The Technitium links redirect to the existing HTTPS
+consoles and keep their existing access controls.
 
 Enroll the five keys and redeploy with `--tags homepage`. Compare each widget
 with the corresponding application's activity and queue data. Start a Jellyfin

@@ -815,6 +815,55 @@ interruption or retry incomplete cleanup on the same local Docker daemon.
 Cleanup checks the daemon identity and resource ownership and writes
 `cleanup-retry.json`. Preserve the run directory until cleanup completes.
 
+#### Book Promotion readiness
+
+Record the tested revision, date, Stack Instance, hostnames, results, and
+sanitized evidence with [#155](https://github.com/adkulas/homelab/issues/155).
+Keep readiness pending until the controlled request paths, isolated recovery,
+and live route and device checks have passing results.
+
+1. Use the Home Site's [Traefik and Homepage playbook](../../sites/home/hosts/homelab/README.md#homepage-deployment)
+   and the [declared DNS plan](../network/docs/declared-dns.md#plan-and-apply--operator-console).
+   The book aliases target `homelab.home` for Traefik, including the laptop
+   variants. Apply a routine alias-only plan through the primary. If the plan
+   includes protected changes, obtain exact-plan approval and pass the backup
+   gate before applying. Verify aliases on both LAN resolvers and open the
+   primary Production and Staging URLs and the laptop variants. Sign in to
+   Homepage and open the three book cards from Media.
+2. On a remote authorized Tailscale client, disconnect from home Wi-Fi. With
+   Tailscale DNS enabled, confirm all three Production book names resolve to
+   the Home Host's overlay address over UDP and TCP and load their expected
+   app sign-in pages via the normal URLs. Record the DNS and HTTP results.
+   Use the [Home Site remote verification procedure](../../sites/home/hosts/homelab/tailscale.md#advertise-and-test-the-nvr-route)
+   for the policy and client checks.
+3. Run the controlled audiobook and ebook rehearsals above. Save the
+   sanitized diagnostics for both. A provider outage is recorded as
+   `VERIFY_AUDIOBOOK_SOURCE_UNAVAILABLE` or `VERIFY_EBOOK_SOURCE_UNAVAILABLE`
+   with status `warn`. A controlled request, acquisition, import, or playback
+   failure fails verification.
+4. Run the isolated Restore Drill acceptance check on a Docker Host.
+
+   ```bash
+   MEDIA_STACK_LIVE_RESTORE_DRILL=1 go test ./tests/acceptance \
+     -run '^TestDisposableStagingRestoreDrillRestoresProductionBackupSafely$' \
+     -count=1 -timeout=12m -v
+   ```
+
+   Check that both backup manifests include Shelfarr, Calibre-Web, and
+   Audiobookshelf's configuration and metadata. Verify that the drill keeps
+   the Staging book application state and credentials and starts only
+   Jellyfin with the rotated drill identity. Verify the Staging Calibre
+   archive checksum, recover it as a whole directory, and confirm that its
+   catalog still points to both installed ebook formats. The Production and
+   Staging catalogs must retain their own books.
+5. Use a lawful ebook and audiobook in the Home Site's reachable Staging
+   libraries for the physical checks. Follow the [Kindle procedure](#import-an-owned-ebook-and-read-it-on-kindle)
+   and record the stock-browser AZW3 download and offline page turn in
+   [#160](https://github.com/adkulas/homelab/issues/160). Follow the [household phone procedure](#import-and-listen-to-an-owned-audiobook)
+   and record the local download, offline playback position, and synced
+   server position on reconnect. Include the Staging revision and the
+   title, hostname, and device/app versions for each result.
+
 The smoke and Restore Drill suites and content-addressed Verification Artifacts remain planned.
 
 ### 6. Create Production and promote the proven change (planned)

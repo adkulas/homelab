@@ -22,6 +22,15 @@
           key: {{ host_homepage_credentials.seerr_api_key | to_json(ensure_ascii=false) }}
           fields: [pending, approved, completed]
 {% endif %}
+    - Request Books:
+        href: http://shelfarr.home
+        icon: mdi-book-search-outline
+    - Audiobooks:
+        href: http://audiobookshelf.home
+        icon: audiobookshelf.png
+    - Ebooks:
+        href: http://calibre-web.home
+        icon: calibre-web.png
     - qBittorrent:
         href: http://qbittorrent.home
         icon: qbittorrent.png

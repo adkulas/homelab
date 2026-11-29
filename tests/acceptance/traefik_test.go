@@ -30,18 +30,15 @@ type traefikService struct {
 
 func TestHomeTraefikRoutesTargetNamedHosts(t *testing.T) {
 	root := filepath.Join(repositoryRoot(t), "sites", "home", "traefik")
-	for _, host := range []string{"shelfarr.home", "shelfarr-staging.home"} {
-		if target := readHomeDNSAliases(t, filepath.Dir(root))[host]; target != "homelab" {
-			t.Errorf("DNS alias %s targets %q, want homelab", host, target)
-		}
-	}
-	checkHomeHTTPRoutes(t, filepath.Join(root, "dynamic", "media-stack.yml"), "homelab.home", map[string]int{
+	want := map[string]int{
 		"qbittorrent.home": 8080, "prowlarr.home": 9696, "sonarr.home": 8989,
 		"radarr.home": 7878, "profilarr.home": 6868, "jellyfin.home": 8096, "seerr.home": 5055, "audiobookshelf.home": 13378, "calibre-web.home": 8083, "shelfarr.home": 5056,
 		"qbittorrent-staging.home": 18080, "prowlarr-staging.home": 19696,
 		"sonarr-staging.home": 18989, "radarr-staging.home": 17878,
 		"profilarr-staging.home": 16868, "jellyfin-staging.home": 18096, "seerr-staging.home": 15055, "audiobookshelf-staging.home": 23378, "calibre-web-staging.home": 18083, "shelfarr-staging.home": 15056,
-	})
+	}
+	checkHomeHTTPRoutes(t, filepath.Join(root, "dynamic", "media-stack.yml"), "homelab.home", want)
+	checkHomeDNSAliases(t, filepath.Dir(root), want)
 
 	var game struct {
 		UDP struct {
@@ -85,6 +82,11 @@ func TestLaptopMediaTraefikRoutesAndDNSAliases(t *testing.T) {
 	}
 	checkHomeHTTPRoutes(t, filepath.Join(site, "traefik", "dynamic", "media-laptop.yml"), "laptop.home", want)
 
+	checkHomeDNSAliases(t, site, want)
+}
+
+func checkHomeDNSAliases(t *testing.T, site string, want map[string]int) {
+	t.Helper()
 	aliases := readHomeDNSAliases(t, site)
 	for host := range want {
 		if target := aliases[host]; target != "homelab" {
