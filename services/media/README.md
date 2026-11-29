@@ -71,8 +71,13 @@ up to seven days. Review uncertain or competing releases in Shelfarr.
 A completed audiobook appears in Audiobookshelf after its library watcher scans
 the import. Shelfarr hardlinks files to `books/audiobooks/<author>/<series>/<title>`
 where supported and keeps the torrent payload in `torrents/books` for seeding.
-The series folder is omitted for standalone titles. Ebook acquisitions use the
-same category and arrive in `books/ebooks/ready` for the separate ebook intake.
+The series folder is omitted for standalone titles. Shelfarr places completed
+EPUBs in `books/ebooks/ready/<author>/<title>`. The ebook intake publishes a
+separate complete copy into Calibre-Web's watched `books/ebooks/inbox` and
+keeps the ready file and torrent payload available. Check Calibre-Web for the
+book. It is ready for Kindle when one record offers both EPUB and AZW3.
+Apply configures downloads to serve the stored files directly, preserving the
+original EPUB bytes without rewriting the download with catalog metadata.
 Apply disables direct book sources. The acquisition policy is loaded as a
 read-only Compose config alongside the pinned Shelfarr image (Compose 2.23.1 or
 newer). Rehearse it against the new pin before upgrading Shelfarr.
@@ -110,7 +115,36 @@ Run `media-stack init`, `doctor`, then `apply` for the selected Site, Stack Inst
 
 2. Open `http://calibre-web-staging.home` and sign in as `admin` with Staging's existing Jellyfin household password. Additional local accounts can have download permission. The primary Production hostname is `calibre-web.home`. Laptop routes are `calibre-web.staging.laptop.home` and `calibre-web.laptop.home`.
 3. Find the title and check that its **one book record offers both EPUB and AZW3**. The publisher deposits a complete copy in the watched inbox. If either format is missing, keep the ready source, inspect the CWA processing status and failed imports, and correct the reported error. Check the existing record before publishing again. Remove the ready source only after verifying both formats. Calibre owns `books/calibre` alongside the media share.
-4. On the **11th-generation 2024 base Kindle**, join home Wi-Fi, open the primary Staging hostname in the stock browser, sign in and download AZW3 from that record. Disconnect Wi-Fi, open the local download, and turn a page. Record date, device/firmware, Staging revision, hostname, title and each result on #151 for Promotion. **Physical Kindle result pending.** The repeatable Docker rehearsal exercises authenticated local downloads with `MEDIA_STACK_LIVE_CALIBRE=1 go test ./internal/engine -run '^TestCalibreOwnedEPUBDownloadsBothFormats$' -count=1`.
+4. On the **11th-generation 2024 base Kindle**, join home Wi-Fi, open the primary Staging hostname in the stock browser, sign in and download AZW3 from that record. Disconnect Wi-Fi, open the local download, and turn a page. Record date, device/firmware, Staging revision, hostname, title and each result on [#160](https://github.com/adkulas/homelab/issues/160) for Promotion. **Physical Kindle result pending.** The repeatable Docker rehearsal exercises authenticated local downloads with `MEDIA_STACK_LIVE_CALIBRE=1 go test ./internal/engine -run '^TestCalibreOwnedEPUBDownloadsBothFormats$' -count=1`.
+
+### Recover a requested ebook import
+
+1. Confirm Shelfarr finished the acquisition and keep its EPUB under
+   `books/ebooks/ready/<author>/<title>`. The ready file can share an inode
+   with the torrent. Make any EPUB repairs to a separate copy. If Shelfarr
+   selected another format, obtain a DRM-free EPUB for the Kindle workflow.
+2. Check the selected Environment's `calibre-web` service logs. A blocked
+   inbox handoff names the ready source and the occupied inbox filename.
+   Correct the permission or disk-space problem, or check which process owns
+   the obstructing path and clear it when safe. The intake retries the pending
+   copy automatically, including after a restart.
+3. If Calibre already consumed the copy and conversion or import failed, check
+   Calibre-Web's processing status and the failed files in its configuration
+   volume at `/config/processed_books/failed`. The service logs associate
+   `shelfarr-<sha256>.epub` with the ready source. Correct the cause and, as
+   the declared media owner, queue the retained EPUB again.
+
+   ```bash
+   services/media/import-ebook --retry "/srv/media/staging/books/ebooks/ready/Author/Title/Book.epub"
+   ```
+
+4. In Calibre-Web, verify that the one book record offers and serves both
+   formats. If a repaired EPUB has different bytes and a record already exists,
+   use that record's format editor to attach the repaired EPUB and convert it
+   in place. Keep completed Shelfarr ready files available for Shelfarr. Keep
+   `books/ebooks/.intake` and the Calibre record's `homelab_epub`
+   identifier intact. They let repeated processing and restarts recover the
+   same handoff and record.
 
 ### Back up and recover the Calibre library
 
@@ -686,6 +720,47 @@ the source and library filesystem identities beneath the selected Environment `d
 `VERIFY_SERIES_EPISODE_*` diagnostics pass only when each requested path succeeds and both paths resolve to the same inode.
 For either fixture, Promotion then authenticates to Jellyfin, waits for the exact imported path to appear, and requires direct-play readiness through playback information; `VERIFY_MOVIE_PLAYBACK_READY` or `VERIFY_SERIES_EPISODE_PLAYBACK_READY` records success. Playback verification allows up to two minutes after the import is first observed, within the existing 45-minute fixture deadline. Run Promotion verification only in a disposable
 Staging Environment; it adds the fixture items and retains their qBittorrent sources for seeding.
+
+#### Rehearse ebook acquisition and recovery
+
+Build the CLI at the checkout being tested. Use the same Docker, SOPS, Git and
+network prerequisites as the audiobook rehearsal below.
+
+```bash
+CGO_ENABLED=0 go build -o bin/media-stack ./cmd/media-stack
+./bin/media-stack rehearsal preflight --site home --instance media-homelab --scenario ebook
+./bin/media-stack rehearsal live --site home --instance media-homelab --scenario ebook
+```
+
+The runner creates an isolated Staging project with the pinned Gluetun,
+qBittorrent, Prowlarr, Shelfarr and Calibre-Web images. It approves the controlled
+Prowlarr source, makes two original DRM-free EPUB torrents and exercises both
+manifests through the same Promotion verifier. The retry manifest occupies a
+single fixture inbox path, checks the operator-visible failure and retained
+source, restarts Calibre-Web and clears the obstruction. It then checks the
+authenticated downloads on one record. A further startup replays an inbox copy
+and a stale processing marker for that record to test interrupted ingest
+recovery and duplicate prevention.
+The proof checks EPUB byte identity, the AZW3 download, and retained seeding.
+The report records the Internet Archive lookup as a separate diagnostic.
+
+For an already prepared disposable Staging project, the equivalent verification
+entry point accepts one manifest per invocation. Generate the two manifests
+with `services/media/fixtures/audiobook-source.py --ebooks` and keep
+`queries.jsonl` alongside them. Enable the generated Cardigann source in
+Prowlarr and use the fixture's ordinary Shelfarr reader account.
+
+```bash
+media-stack verify --environment staging --config /path/to/disposable/media-stack.yaml \
+  --suite promotion --legal-ebook-fixture "$fixture/legal-ebook.yaml" --output json
+media-stack verify --environment staging --config /path/to/disposable/media-stack.yaml \
+  --suite promotion --legal-ebook-fixture "$fixture/legal-ebook-retry.yaml" --output json
+```
+
+Save `report.json`, `legal-ebook-verification.json`, and
+`legal-ebook-retry-verification.json` from the runner's evidence directory.
+The physical Wi-Fi download and offline reading check belongs to
+[#160](https://github.com/adkulas/homelab/issues/160).
 
 #### Rehearse audiobook acquisition
 

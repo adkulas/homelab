@@ -25,6 +25,7 @@ type VerifyRequest struct {
 	legalFixturePath          string
 	legalSeriesFixturePath    string
 	legalAudiobookFixturePath string
+	legalEbookFixturePath     string
 	recoveryFixturePath       string
 	rehearsal                 *rehearsalVerification
 }
@@ -71,6 +72,11 @@ func NewVerifyRequest(workingDirectory, environment, configPath, suite, legalFix
 
 func (request VerifyRequest) WithAudiobookFixture(path string) VerifyRequest {
 	request.legalAudiobookFixturePath = path
+	return request
+}
+
+func (request VerifyRequest) WithEbookFixture(path string) VerifyRequest {
+	request.legalEbookFixturePath = path
 	return request
 }
 
@@ -238,7 +244,11 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		}
 		if !report.Failed() && request.legalAudiobookFixturePath != "" {
 			verifyLegalAudiobook(ctx, declared, request, secrets, &report)
-			probeAudiobookSource(ctx, &report)
+			probeBookSource(ctx, &report, "VERIFY_AUDIOBOOK_SOURCE", "audiobook", "audio")
+		}
+		if !report.Failed() && request.legalEbookFixturePath != "" {
+			verifyLegalEbook(ctx, plan, declared, request, secrets, &report)
+			probeBookSource(ctx, &report, "VERIFY_EBOOK_SOURCE", "ebook", "texts")
 		}
 	}
 	return report, nil

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+# Register the publisher under the pinned image's s6 supervisor. The
+# Calibre watcher keeps its existing inbox, identity and startup recovery.
+services=/etc/s6-overlay/s6-rc.d
+intake="$services/media-stack-ebook-intake"
+mkdir -p "$intake/dependencies.d"
+touch "$intake/dependencies.d/cwa-ingest-service"
+touch "$services/user/contents.d/media-stack-ebook-intake"
+printf 'longrun\n' > "$intake/type"
+cat > "$intake/run" <<'SERVICE'
+#!/usr/bin/with-contenv sh
+exec s6-setuidgid abc /lsiopy/bin/python /media-stack/import-ebook --watch /media-stack/ebooks
+SERVICE
+chmod 755 "$intake/run"
+# Only calls for the managed CWA staging name use the replay guard.
+install -m 755 /media-stack/ebook-calibredb /usr/local/bin/calibredb
+
+exec /init

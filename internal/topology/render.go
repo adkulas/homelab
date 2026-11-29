@@ -11,6 +11,7 @@ import (
 	"github.com/adkulas/homelab/internal/config"
 	"github.com/adkulas/homelab/internal/hardware"
 	"github.com/adkulas/homelab/internal/qbittorrent"
+	"github.com/adkulas/homelab/services/media"
 	"gopkg.in/yaml.v3"
 )
 
@@ -71,6 +72,7 @@ type composeConfigMount struct {
 type composeService struct {
 	Configs     []composeConfigMount             `yaml:"configs,omitempty"`
 	Tmpfs       []string                         `yaml:"tmpfs,omitempty"`
+	Entrypoint  []string                         `yaml:"entrypoint,omitempty"`
 	Image       string                           `yaml:"image"`
 	User        string                           `yaml:"user,omitempty"`
 	Environment map[string]string                `yaml:"environment"`
@@ -128,6 +130,7 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			"openvpn_user":     {File: filepath.Join(runtimeSecretDirectory, "openvpn_user")},
 			"openvpn_password": {File: filepath.Join(runtimeSecretDirectory, "openvpn_password")},
 		},
+		Configs: make(map[string]composeConfig),
 		Volumes: make(map[string]composeVolume, len(mandatoryServices)),
 	}
 	for _, definition := range mandatoryServices {
@@ -156,9 +159,6 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 		if definition.name == "audiobookshelf" {
 			mounts = append(mounts, "audiobookshelf-metadata:/metadata")
 			project.Volumes["audiobookshelf-metadata"] = composeVolume{}
-		}
-		if definition.name == "calibre-web" {
-			mounts = append(mounts, path.Join(environment.DataRoot, "books/calibre")+":/calibre-library", path.Join(environment.DataRoot, "books/ebooks/inbox")+":/cwa-book-ingest")
 		}
 		if definition.dataMount != nil {
 			mounts = append(mounts, definition.dataMount(environment.DataRoot))
@@ -209,11 +209,30 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			dependsOn = map[string]composeDependency{"gluetun": {Condition: "service_healthy"}}
 		}
 		var configs []composeConfigMount
+		var entrypoint []string
+		if definition.name == "calibre-web" {
+			ebooks := path.Join(environment.DataRoot, "books/ebooks")
+			mounts = append(mounts,
+				path.Join(environment.DataRoot, "books/calibre")+":/calibre-library",
+				path.Join(ebooks, "inbox")+":/cwa-book-ingest",
+				ebooks+":/media-stack/ebooks",
+				path.Join(ebooks, "ready")+":/media-stack/ebooks/ready:ro",
+			)
+			project.Configs["ebook-intake"] = composeConfig{Content: media.ImportEbook}
+			project.Configs["ebook-calibredb"] = composeConfig{Content: media.EbookCalibreDB}
+			project.Configs["ebook-intake-init"] = composeConfig{Content: strings.ReplaceAll(media.EbookIntakeInit, "$", "$$")}
+			configs = []composeConfigMount{
+				{Source: "ebook-intake", Target: "/media-stack/import-ebook"},
+				{Source: "ebook-calibredb", Target: "/media-stack/ebook-calibredb"},
+				{Source: "ebook-intake-init", Target: "/media-stack/ebook-intake-init"},
+			}
+			entrypoint = []string{"/bin/sh", "/media-stack/ebook-intake-init"}
+		}
 		if definition.name == "shelfarr" {
 			serviceEnvironment["SOLID_QUEUE_IN_PUMA"] = "1"
 			serviceEnvironment["MEDIA_STACK_BOOK_CLIENT_URL"] = qbittorrent.InternalURL(environment.Ports.QBittorrent)
 			serviceEnvironment["MEDIA_STACK_APPROVED_BOOK_SOURCES"] = strings.Join(config.ApprovedPublicTorrentSources(sources), ",")
-			project.Configs = map[string]composeConfig{"shelfarr-book-policy": {Content: shelfarrPolicy}}
+			project.Configs["shelfarr-book-policy"] = composeConfig{Content: shelfarrPolicy}
 			configs = []composeConfigMount{{Source: "shelfarr-book-policy", Target: "/rails/config/initializers/media_stack_book_policy.rb"}}
 			mounts = append(mounts, environment.DataRoot+":/data")
 		}
@@ -229,6 +248,12 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			restart = "on-failure"
 		}
 		var maskedPaths []string
+		if definition.name == "calibre-web" {
+			// The pinned watcher can leave an in-flight marker after a crash.
+			// A fresh container start must reconsider the copy still in inbox.
+			maskedPaths = []string{fmt.Sprintf("/tmp/cwa_ingest_processing:rw,noexec,nosuid,nodev,mode=0750,uid=%d,gid=%d",
+				defaults.RuntimeUID, defaults.RuntimeGID)}
+		}
 		if definition.name == "shelfarr" {
 			maskedPaths = []string{
 				"/data/media:ro,noexec,nosuid,nodev",
@@ -236,6 +261,7 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 				"/data/torrents/series:ro,noexec,nosuid,nodev",
 				"/data/books/calibre:ro,noexec,nosuid,nodev",
 				"/data/books/ebooks/inbox:ro,noexec,nosuid,nodev",
+				"/data/books/ebooks/.intake:ro,noexec,nosuid,nodev",
 			}
 		}
 		if definition.name == "sonarr" || definition.name == "radarr" {
@@ -243,6 +269,7 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 		}
 		project.Services[definition.name] = composeService{
 			Configs:     configs,
+			Entrypoint:  entrypoint,
 			Tmpfs:       maskedPaths,
 			Image:       reference,
 			User:        user,

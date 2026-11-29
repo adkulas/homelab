@@ -45,7 +45,12 @@ func (run *rehearsal) render(ctx context.Context, deployment *Deployment) error 
 	publications := []publication{{"qbittorrent", &env.Ports.QBittorrent}}
 	if !run.options.VPNOnly {
 		publications = append(publications, publication{"prowlarr", &env.Ports.Prowlarr},
-			publication{"shelfarr", &env.Ports.Shelfarr}, publication{"audiobookshelf", &env.Ports.Audiobookshelf})
+			publication{"shelfarr", &env.Ports.Shelfarr})
+		if run.options.Scenario == "ebook" {
+			publications = append(publications, publication{"calibre-web", &env.Ports.CalibreWeb})
+		} else {
+			publications = append(publications, publication{"audiobookshelf", &env.Ports.Audiobookshelf})
+		}
 	}
 	for _, publication := range publications {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")

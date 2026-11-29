@@ -79,6 +79,20 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 	if err := observeCalibrePolicy(ctx, plan); err != nil {
 		t.Fatalf("policy after repeated apply: %v", err)
 	}
+	// Model an apply interrupted after writing the policy and before
+	// recreating the server. Another apply must finish the restart.
+	if out, err := runDockerCompose(ctx, plan, "exec", "-T", "calibre-web", "touch", "/config/.media-stack-download-policy-restart"); err != nil {
+		t.Fatalf("stage pending restart: %v %s", err, out)
+	}
+	if err := observeCalibrePolicy(ctx, plan); !errors.Is(err, errPlannedMutation) {
+		t.Fatalf("pending restart must remain visible as drift: %v", err)
+	}
+	if err := prepareCalibreWeb(ctx, plan, env, defaults, password); err != nil {
+		t.Fatal(err)
+	}
+	if err := observeCalibrePolicy(ctx, plan); err != nil {
+		t.Fatalf("policy after recovering pending restart: %v", err)
+	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	download := func(path, pass string) (int, []byte) {
 		req, err := http.NewRequestWithContext(ctx, "GET", base+path, nil)
@@ -190,8 +204,8 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 		t.Fatalf("invalid Kindle download: %d", status)
 	}
 	status, original := download(epubURL, password)
-	if status != 200 || !bytes.HasPrefix(original, []byte("PK")) {
-		t.Fatalf("invalid EPUB download: %d", status)
+	if status != 200 || !bytes.Equal(original, out) {
+		t.Fatalf("Calibre-Web did not serve the original EPUB bytes: HTTP %d", status)
 	}
 	retained, err := os.ReadFile(epub)
 	if err != nil || !bytes.Equal(retained, out) {

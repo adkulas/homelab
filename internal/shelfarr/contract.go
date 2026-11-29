@@ -15,7 +15,8 @@ func ConfigurationContract() []contractmodel.Setting {
 		contractmodel.Fixed("requests.releaseSelection", "Automatic release selection", "one eligible torrent with confidence >= 90 and at least one seeder", "Multiple eligible releases and uncertain matches require operator review. Requests with no releases schedule a retry.", "reconcile", "verify"),
 		contractmodel.Fixed("acquisition.directProviders", "Direct book sources", false, "Media Stack requests acquire books through approved Prowlarr torrents.", "render", "reconcile"),
 		contractmodel.Fixed("import.mode", "Completed download import mode", "hardlink", "Shelfarr preserves the original torrent and copies when it cannot hardlink.", "reconcile", "verify"),
-		contractmodel.Fixed("import.ebook", "Acquired ebook output", "/data/books/ebooks/ready", "Acquired ebooks wait in ready for the separate Calibre intake.", "reconcile"),
+		contractmodel.Fixed("import.ebook-template", "Acquired ebook layout", "{author}/{title}", "Separates completed Shelfarr EPUBs from manual owned EPUBs placed directly in ready.", "reconcile"),
+		contractmodel.Fixed("import.ebook", "Acquired ebook output", "/data/books/ebooks/ready", "Completed EPUBs are published from the ready directory into Calibre’s watched inbox.", "reconcile"),
 		contractmodel.Fixed("import.audiobook", "Audiobook import", "/data/books/audiobooks/{author}/{series/}{title}", "Shelfarr hardlinks completed audio where possible and preserves the torrent source. Audiobookshelf scans the shared library.", "render", "reconcile", "verify"),
 
 		contractmodel.Fixed("household.username", "Initial household account", "household", "Apply creates the initial local administrator account. Additional accounts are managed in Shelfarr.", "initialize"),

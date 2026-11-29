@@ -334,6 +334,8 @@ func TestPlanRendersCoexistingEnvironmentResources(t *testing.T) {
 			for _, mount := range []composeMount{
 				{Type: "bind", Source: expected.dataRoot + "/books/calibre", Target: "/calibre-library"},
 				{Type: "bind", Source: expected.dataRoot + "/books/ebooks/inbox", Target: "/cwa-book-ingest"},
+				{Type: "bind", Source: expected.dataRoot + "/books/ebooks", Target: "/media-stack/ebooks"},
+				{Type: "bind", Source: expected.dataRoot + "/books/ebooks/ready", Target: "/media-stack/ebooks/ready", ReadOnly: true},
 				{Type: "volume", Source: "calibre-web-config", Target: "/config"},
 			} {
 				if !containsMount(calibre.Volumes, mount) {
