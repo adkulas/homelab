@@ -8,7 +8,7 @@ Perform enrollment and approvals from a trusted local console with LAN recovery 
 
 1. Edit the [encrypted operator inputs](../../secrets/tailscale.sops.yaml) with
    SOPS. Record the verified tailnet, owner login, and later the enrolled node
-   address. Keep credentials in the password manager. Compare the encrypted
+   address. Keep device credentials in the password manager. Compare the encrypted
    device inventory with the live NVR network settings and its DHCP reservation
    or static assignment. Record its stable IPv4, /32 and actual media port and
    protocol. A manufacturer's default or last observed lease needs confirmation.
@@ -26,6 +26,26 @@ Perform enrollment and approvals from a trusted local console with LAN recovery 
    and confirm the node in the intended tailnet. Capture `tailscale ip -4` and
    the owner's enrolled client IPv4 addresses privately. Verify that the host
    advertises no exit node or subnet routes.
+
+## Admin API access
+
+For future tailnet changes, store `TAILSCALE_API_TOKEN` in a local SOPS file at
+`~/.local/state/homelab-dns/tailscale-admin.sops.yaml`, encrypted with the Home
+Site age recipient. Keep this file on the administrator workstation, outside the
+repository. Generate an API access token from the
+[Tailscale Keys page](https://login.tailscale.com/admin/settings/keys). Enter the
+replacement token at the hidden terminal prompt when rotating the local file.
+
+```bash
+python3 -c 'import getpass, json; print(json.dumps(getpass.getpass("Tailscale API access token: ")))' \
+  | sops set --value-stdin "$HOME/.local/state/homelab-dns/tailscale-admin.sops.yaml" '["TAILSCALE_API_TOKEN"]'
+```
+
+Use `sops exec-env` with the encrypted file to give the API client
+`TAILSCALE_API_TOKEN` in its process
+environment. Send it as a bearer token to `https://api.tailscale.com`. Report API
+results without printing the credential. Rotate the token when it expires and
+revoke the previous token if it still has time left.
 
 ## Grant the owner access
 
@@ -55,7 +75,9 @@ manual. The host keeps its existing SSH authentication. [Tailscale policy refere
 1. Inventory the aliases in [the Site DNS declaration](../../network.json)
    against the [Traefik routes](../../traefik/dynamic). Baseline UDP and TCP
    answers from both LAN resolvers, cluster health, HTTP routing and the current
-   firewall counters. The two Technitium HTTP aliases redirect to management
+   firewall counters. Include the active `inet homelab_dns` nftables table loaded
+   by `homelab-dns-firewall.service` alongside the Tailscale and host firewall
+   chains. The two Technitium HTTP aliases redirect to management
    HTTPS. The tailnet policy must deny that final connection.
 2. Follow the [protected console workflow](../../../../services/network/docs/dns-cluster.md)
    for resolver settings and Apps. Pause writers, snapshot both nodes and confirm
