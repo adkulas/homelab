@@ -29,16 +29,15 @@ Perform enrollment and approvals from a trusted local console with LAN recovery 
 
 ## Admin API access
 
-For future tailnet changes, store `TAILSCALE_API_TOKEN` in a local SOPS file at
-`~/.local/state/homelab-dns/tailscale-admin.sops.yaml`, encrypted with the Home
-Site age recipient. Keep this file on the administrator workstation, outside the
-repository. Generate an API access token from the
-[Tailscale Keys page](https://login.tailscale.com/admin/settings/keys). Enter the
-replacement token at the hidden terminal prompt when rotating the local file.
+Agents with the Home Site age identity can load `TAILSCALE_API_TOKEN` from the
+[SOPS-encrypted admin token](../../secrets/tailscale-admin.sops.yaml). Generate a
+90-day API access token from the
+[Tailscale Keys page](https://login.tailscale.com/admin/settings/keys). To rotate
+it, run the following from the repository root and use the hidden prompt.
 
 ```bash
 python3 -c 'import getpass, json; print(json.dumps(getpass.getpass("Tailscale API access token: ")))' \
-  | sops set --value-stdin "$HOME/.local/state/homelab-dns/tailscale-admin.sops.yaml" '["TAILSCALE_API_TOKEN"]'
+  | sops set --value-stdin sites/home/secrets/tailscale-admin.sops.yaml '["TAILSCALE_API_TOKEN"]'
 ```
 
 Use `sops exec-env` with the encrypted file to give the API client
