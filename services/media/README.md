@@ -837,7 +837,9 @@ and live route and device checks have passing results.
    Use the [Home Site remote verification procedure](../../sites/home/hosts/homelab/tailscale.md#advertise-and-test-the-nvr-route)
    for the policy and client checks.
 3. Run the controlled audiobook and ebook rehearsals above. Save the
-   sanitized diagnostics for both. A provider outage is recorded as
+   sanitized diagnostics for both. After recreating qBittorrent for the VPN
+   recovery check, the book verifier restarts Shelfarr to clear its expired
+   qBittorrent sessions before submitting fixture requests. A provider outage is recorded as
    `VERIFY_AUDIOBOOK_SOURCE_UNAVAILABLE` or `VERIFY_EBOOK_SOURCE_UNAVAILABLE`
    with status `warn`. A controlled request, acquisition, import, or playback
    failure fails verification.

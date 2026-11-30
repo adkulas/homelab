@@ -401,9 +401,12 @@ func rollbackRestore(ctx context.Context, composePath, projectName string, safet
 }
 
 func createDockerVolumeContainer(ctx context.Context, volume, mount, image string) (string, error) {
-	output, err := exec.CommandContext(ctx, "docker", "create", "--volume", volume+":"+mount, "--entrypoint", "/bin/true", image).CombinedOutput()
+	create := exec.CommandContext(ctx, "docker", "create", "--volume", volume+":"+mount, "--entrypoint", "/bin/true", image)
+	var stderr bytes.Buffer
+	create.Stderr = &stderr
+	output, err := create.Output()
 	if err != nil {
-		return "", fmt.Errorf("create Docker volume helper: %w: %s", err, bytes.TrimSpace(output))
+		return "", fmt.Errorf("create Docker volume helper: %w: %s", err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	containerID := strings.TrimSpace(string(output))
 	if containerID == "" {
@@ -437,16 +440,10 @@ func restoreAndVerifyDockerVolume(ctx context.Context, volume, image, archivePat
 	if err != nil {
 		return fmt.Errorf("open restore archive: %w", err)
 	}
-	create := exec.CommandContext(ctx, "docker", "create", "--volume", volume+":/target", "--entrypoint", "/bin/true", image)
-	output, err := create.CombinedOutput()
+	containerID, err := createDockerVolumeContainer(ctx, volume, "/target", image)
 	if err != nil {
 		archive.Close()
-		return fmt.Errorf("create restore helper: %w: %s", err, bytes.TrimSpace(output))
-	}
-	containerID := strings.TrimSpace(string(output))
-	if containerID == "" {
-		archive.Close()
-		return fmt.Errorf("create restore helper: Docker returned an empty container ID")
+		return fmt.Errorf("create restore helper: %w", err)
 	}
 	defer func() {
 		if containerID != "" {
@@ -480,14 +477,9 @@ func restoreAndVerifyDockerVolume(ctx context.Context, volume, image, archivePat
 }
 
 func dockerVolumeContentDigest(ctx context.Context, volume, image string) (string, error) {
-	create := exec.CommandContext(ctx, "docker", "create", "--volume", volume+":/source:ro", "--entrypoint", "/bin/true", image)
-	output, err := create.CombinedOutput()
+	containerID, err := createDockerVolumeContainer(ctx, volume, "/source:ro", image)
 	if err != nil {
-		return "", fmt.Errorf("create restored-volume verification helper: %w: %s", err, bytes.TrimSpace(output))
-	}
-	containerID := strings.TrimSpace(string(output))
-	if containerID == "" {
-		return "", fmt.Errorf("create restored-volume verification helper: Docker returned an empty container ID")
+		return "", fmt.Errorf("create restored-volume verification helper: %w", err)
 	}
 	defer func() {
 		if containerID != "" {

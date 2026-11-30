@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/adkulas/homelab/internal/config"
+	"github.com/adkulas/homelab/internal/shelfarr"
 )
 
 const (
@@ -242,6 +244,16 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		if !report.Failed() && request.legalSeriesFixturePath != "" {
 			verifyLegalSeries(ctx, plan, declared, request, &report)
 		}
+		if !report.Failed() && (request.legalAudiobookFixturePath != "" || request.legalEbookFixturePath != "") {
+			// The pinned Shelfarr keeps qBittorrent cookies in job threads. Recreating
+			// qBittorrent invalidates them, so start fresh threads before requesting books.
+			address := "http://" + environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Shelfarr)
+			if err := restartShelfarrForBookVerification(ctx, plan, address); err != nil {
+				report.add("VERIFY_BOOK_CLIENT_RECOVERY_FAILED", "Shelfarr after qBittorrent recovery", "Restart Shelfarr in the disposable Staging project and verify its existing setup.", false)
+				return report, nil
+			}
+			report.add("VERIFY_BOOK_CLIENT_RECOVERED", "Shelfarr sign-in after clearing expired qBittorrent sessions", "", true)
+		}
 		if !report.Failed() && request.legalAudiobookFixturePath != "" {
 			verifyLegalAudiobook(ctx, declared, request, secrets, &report)
 			probeBookSource(ctx, &report, "VERIFY_AUDIOBOOK_SOURCE", "audiobook", "audio")
@@ -252,6 +264,18 @@ func (engine localEngine) Verify(ctx context.Context, request VerifyRequest) (re
 		}
 	}
 	return report, nil
+}
+
+func restartShelfarrForBookVerification(ctx context.Context, plan Plan, address string) error {
+	if _, err := runDockerCompose(ctx, plan, "restart", "shelfarr"); err != nil {
+		return err
+	}
+	client := shelfarr.New(address, &http.Client{Timeout: 10 * time.Second})
+	needsSetup, err := waitForBookService(ctx, "Shelfarr sign-in", client.NeedsSetup)
+	if needsSetup {
+		return fmt.Errorf("Shelfarr lost its existing setup")
+	}
+	return err
 }
 
 func (report *VerifyReport) add(code, subject, remedy string, passed bool) {

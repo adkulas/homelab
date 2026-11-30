@@ -52,6 +52,7 @@ func verifyEbookFixture(t *testing.T, fixture ebookVerificationFixture) {
 	inboxCopy := filepath.Join(inbox, fmt.Sprintf("shelfarr-%x.epub", digest))
 	logPath := filepath.Join(temp, "calibre.log")
 	restartPath := filepath.Join(temp, "restarts")
+	shelfarrRestart := filepath.Join(temp, "shelfarr-restart")
 	writeFile(t, logPath, nil, 0600)
 	script := filepath.Join(repositoryRoot(t), "services/media/import-ebook")
 	scan := func() error {
@@ -76,6 +77,10 @@ func verifyEbookFixture(t *testing.T, fixture ebookVerificationFixture) {
 			http.SetCookie(w, &http.Cookie{Name: "shelfarr-session", Value: "reader", Path: "/"})
 			http.Redirect(w, r, "/", 302)
 		case "POST /requests":
+			if _, err := os.Stat(shelfarrRestart); err != nil {
+				http.Error(w, "Shelfarr retained a qBittorrent session from before recovery", 503)
+				return
+			}
 			if _, err := r.Cookie("shelfarr-session"); err != nil || r.FormValue("book_type") != "ebook" || r.FormValue("work_id") != "OL1W" {
 				http.Error(w, "ordinary ebook request required", 400)
 				return
@@ -190,7 +195,7 @@ func verifyEbookFixture(t *testing.T, fixture ebookVerificationFixture) {
 	command := exec.Command("go", "run", "./cmd/media-stack", "verify", "--environment", "staging", "--config", configPath,
 		"--suite", "promotion", "--legal-ebook-fixture", fixturePath, "--output", "json")
 	command.Dir = repositoryRoot(t)
-	command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "VERIFY_PROBE_COUNT="+filepath.Join(temp, "probe-count"), "EBOOK_LOG="+logPath, "EBOOK_RESTARTS="+restartPath, "EBOOK_SCRIPT="+script, "EBOOK_ROOT="+ebooks)
+	command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "VERIFY_PROBE_COUNT="+filepath.Join(temp, "probe-count"), "VERIFY_SHELFARR_RESTART="+shelfarrRestart, "EBOOK_LOG="+logPath, "EBOOK_RESTARTS="+restartPath, "EBOOK_SCRIPT="+script, "EBOOK_ROOT="+ebooks)
 	output, err := command.Output()
 	if (err != nil) != fixture.brokenDownload {
 		t.Fatalf("unexpected ebook Promotion exit: %v\n%s", err, output)

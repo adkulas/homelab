@@ -198,6 +198,7 @@ func TestBackupPublishesVerifiedArchivesForEveryMutableServiceVolume(t *testing.
 		"PATH="+fakeDockerPath(t, temporary)+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_DOCKER_FIXTURE_ROOT="+fixtureRoot,
 		"FAKE_DOCKER_LOG="+dockerLog,
+		"FAKE_DOCKER_CREATE_PROGRESS=1",
 	)
 	output, err := command.CombinedOutput()
 	if err != nil {
@@ -542,6 +543,7 @@ case "$1" in
     esac
     ;;
   create)
+    [ "${FAKE_DOCKER_CREATE_PROGRESS:-}" != "1" ] || printf "Pulling pinned image\n" >&2
     previous=""
     for argument in "$@"; do
       if [ "$previous" = "--volume" ]; then

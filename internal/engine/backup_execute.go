@@ -348,14 +348,9 @@ func composeCommand(ctx context.Context, composePath, projectName string, argume
 }
 
 func archiveDockerVolume(ctx context.Context, source backupSource, archivePath string) (size int64, digest string, returnErr error) {
-	create := exec.CommandContext(ctx, "docker", "create", "--volume", source.dockerVolume+":/source:ro", "--entrypoint", "/bin/true", source.image)
-	output, err := create.CombinedOutput()
+	containerID, err := createDockerVolumeContainer(ctx, source.dockerVolume, "/source:ro", source.image)
 	if err != nil {
-		return 0, "", fmt.Errorf("create read-only archive helper for %s: %w: %s", source.serviceName, err, bytes.TrimSpace(output))
-	}
-	containerID := strings.TrimSpace(string(output))
-	if containerID == "" {
-		return 0, "", fmt.Errorf("create read-only archive helper for %s: Docker returned an empty container ID", source.serviceName)
+		return 0, "", fmt.Errorf("create read-only archive helper for %s: %w", source.serviceName, err)
 	}
 	defer func() {
 		if containerID == "" {

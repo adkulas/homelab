@@ -250,6 +250,8 @@ case "$*" in
   "compose -f - stop gluetun") exit 0 ;;
   "compose -f - start gluetun") exit 0 ;;
   "compose -f - up -d --force-recreate qbittorrent") exit 0 ;;
+  "compose -f - restart shelfarr")
+    [ -z "$VERIFY_SHELFARR_RESTART" ] || touch "$VERIFY_SHELFARR_RESTART"; exit 0 ;;
   "run --rm --no-healthcheck -i --network media-staging_application --entrypoint /bin/sh "*) exit 0 ;;
   "compose -f - logs --no-color qbittorrent") printf 'A temporary password is provided for this session: fixture-temporary-password\n'; exit 0 ;;
   "compose -f - exec -T radarr cat /config/config.xml") printf '<Config><ApiKey>fixture-radarr-api-key</ApiKey></Config>\n'; exit 0 ;;

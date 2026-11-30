@@ -92,12 +92,15 @@ func TestDisposableStagingRestoreDrillRestoresProductionBackupSafely(t *testing.
 		jellyfinImage,
 	)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "--force", productionContainer).Run() })
-	productionClient := jellyfin.New("http://127.0.0.1:"+strconv.Itoa(productionPort), &http.Client{Timeout: 10 * time.Second})
+	productionAddress := "http://127.0.0.1:" + strconv.Itoa(productionPort)
+	productionClient := jellyfin.New(productionAddress, &http.Client{Timeout: 10 * time.Second})
 	productionCredentials := jellyfin.Credentials{Username: "production-household", Password: "production-jellyfin-password"}
 	deadline := time.Now().Add(2 * time.Minute)
 	pollJellyfin(t, deadline, "initialize Production recovery state", func() (bool, error) {
 		return true, productionClient.ReconcileLibraries(context.Background(), productionCredentials)
 	})
+	scanDisposableJellyfinLibrary(t, productionAddress, productionCredentials)
+	deadline = time.Now().Add(2 * time.Minute)
 	pollJellyfin(t, deadline, "index the Production movie", func() (bool, error) {
 		return productionClient.MoviePlaybackReady(context.Background(), productionCredentials, "/data/media/movies/recovered-movie.mp4")
 	})
@@ -138,9 +141,10 @@ func TestDisposableStagingRestoreDrillRestoresProductionBackupSafely(t *testing.
 		t.Fatalf("execute real Restore Drill: %v\n%s", err, restoreOutput)
 	}
 
-	stagingPort := liveConfiguredJellyfinPort(t, configPath)
-	stagingClient := jellyfin.New("http://127.0.0.1:"+strconv.Itoa(stagingPort), &http.Client{Timeout: 10 * time.Second})
+	stagingAddress := "http://127.0.0.1:" + strconv.Itoa(liveConfiguredJellyfinPort(t, configPath))
+	stagingClient := jellyfin.New(stagingAddress, &http.Client{Timeout: 10 * time.Second})
 	drillCredentials := jellyfin.Credentials{Username: "drill-household", Password: "drill-jellyfin-password"}
+	scanDisposableJellyfinLibrary(t, stagingAddress, drillCredentials)
 	pollJellyfin(t, time.Now().Add(2*time.Minute), "serve recovered movie with rotated credentials", func() (bool, error) {
 		return stagingClient.MoviePlaybackReady(context.Background(), drillCredentials, "/data/media/movies/recovered-movie.mp4")
 	})
@@ -174,7 +178,6 @@ func TestDisposableStagingRestoreDrillRestoresProductionBackupSafely(t *testing.
 	if _, err := os.Stat(filepath.Join(runtimeDirectory, "media-stack", stagingProject, "openvpn_user")); err != nil {
 		t.Fatalf("rotated Staging runtime credentials were not materialized: %v", err)
 	}
-
 }
 
 func liveDrillBackup(t *testing.T, configPath, environment string) engine.BackupReport {
@@ -210,16 +213,16 @@ func liveCreateCalibreLibrary(t *testing.T, image, library, title string) {
 	}
 	liveCalibre(t, image, library, "/bin/sh", "-ec", `
 			printf 'An original recovery test publication.\n' > /tmp/book.txt
-			ebook-convert /tmp/book.txt /tmp/book.epub --title "$1" >/dev/null
-			ebook-convert /tmp/book.epub /tmp/book.azw3 >/dev/null
-			calibredb add --with-library /library /tmp/book.epub
-			calibredb add_format --with-library /library 1 /tmp/book.azw3
+			/app/calibre/ebook-convert /tmp/book.txt /tmp/book.epub --title "$1" >/dev/null
+			/app/calibre/ebook-convert /tmp/book.epub /tmp/book.azw3 >/dev/null
+			/app/calibre/calibredb add --with-library /library /tmp/book.epub
+			/app/calibre/calibredb add_format --with-library /library 1 /tmp/book.azw3
 		`, "calibre-fixture", title)
 }
 
 func liveCheckCalibreLibrary(t *testing.T, image, library, title string) {
 	t.Helper()
-	listing := liveCalibre(t, image, library, "calibredb", "list", "--with-library", "/library", "--fields", "title,formats", "--for-machine")
+	listing := liveCalibre(t, image, library, "/app/calibre/calibredb", "list", "--with-library", "/library", "--fields", "title,formats", "--for-machine")
 	var records []struct {
 		Title   string   `json:"title"`
 		Formats []string `json:"formats"`

@@ -83,11 +83,7 @@ func TestDisposableJellyfinRestoreDrillRotatesCredentialsAndServesRecoveredMedia
 	}
 	credentials = drillCredentials
 	// Jellyfin 12 requires a full scan after migration to rediscover library items.
-	var session struct{ AccessToken string }
-	jellyfinRequest(t, address, http.MethodPost, "/Users/AuthenticateByName", map[string]string{
-		"Username": credentials.Username, "Pw": credentials.Password,
-	}, "", &session)
-	jellyfinRequest(t, address, http.MethodPost, "/Library/Refresh", nil, session.AccessToken, nil)
+	scanDisposableJellyfinLibrary(t, address, credentials)
 	deadline = time.Now().Add(2 * time.Minute)
 	pollJellyfin(t, deadline, "discover the legal movie with direct-play readiness", func() (bool, error) {
 		return client.MoviePlaybackReady(context.Background(), credentials, "/data/media/movies/legal-fixture.mp4")
@@ -105,6 +101,15 @@ func TestDisposableJellyfinRestoreDrillRotatesCredentialsAndServesRecoveredMedia
 	if output, err := exec.Command("docker", "exec", containerName, "sh", "-c", "touch /data/media/write-must-fail").CombinedOutput(); err == nil {
 		t.Fatalf("Jellyfin wrote through its read-only Movie and Series Libraries mount: %s", output)
 	}
+}
+
+func scanDisposableJellyfinLibrary(t *testing.T, address string, credentials jellyfin.Credentials) {
+	t.Helper()
+	var session struct{ AccessToken string }
+	jellyfinRequest(t, address, http.MethodPost, "/Users/AuthenticateByName", map[string]string{
+		"Username": credentials.Username, "Pw": credentials.Password,
+	}, "", &session)
+	jellyfinRequest(t, address, http.MethodPost, "/Library/Refresh", nil, session.AccessToken, nil)
 }
 
 func pollJellyfin(t *testing.T, deadline time.Time, behavior string, observe func() (bool, error)) {
