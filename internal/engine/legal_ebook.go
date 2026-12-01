@@ -71,6 +71,10 @@ func verifyLegalEbook(ctx context.Context, plan Plan, declared config.MediaStack
 		return
 	}
 	spec := fixture.Spec
+	if strings.EqualFold(spec.Username, secrets.BookUsername) {
+		report.add("VERIFY_EBOOK_FIXTURE_INVALID", "ordinary Shelfarr fixture account", "Use an account distinct from the configured book administrator.", false)
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -87,7 +91,7 @@ func verifyLegalEbook(ctx context.Context, plan Plan, declared config.MediaStack
 		report.add("VERIFY_EBOOK_ACQUISITION_FAILED", "qBittorrent authentication", err.Error(), false)
 		return
 	}
-	catalog := calibreEbookCatalog{client: client, base: base(env.Ports.CalibreWeb), password: secrets.Jellyfin.Password}
+	catalog := calibreEbookCatalog{client: client, base: base(env.Ports.CalibreWeb), username: secrets.BookUsername, password: secrets.Jellyfin.Password}
 	existing, err := catalog.records(ctx, spec.Book.Title)
 	if err != nil {
 		report.add("VERIFY_EBOOK_CALIBRE_FAILED", "authenticated Calibre-Web catalog", err.Error(), false)
@@ -128,7 +132,7 @@ func verifyLegalEbook(ctx context.Context, plan Plan, declared config.MediaStack
 		}()
 	}
 	started := time.Now()
-	shelf := shelfarr.New(base(env.Ports.Shelfarr), client)
+	shelf := shelfarr.New(base(env.Ports.Shelfarr), client, secrets.BookUsername)
 	readerPassword := secrets.Jellyfin.Password
 	if request.rehearsal != nil {
 		readerPassword = request.rehearsal.readerPassword
@@ -271,8 +275,8 @@ func findReadyEpub(root, sha string) (string, error) {
 }
 
 type calibreEbookCatalog struct {
-	client         *http.Client
-	base, password string
+	client                   *http.Client
+	base, username, password string
 }
 
 type calibreEbookRecord struct {
@@ -359,12 +363,20 @@ func (c calibreEbookCatalog) verifyDownloads(ctx context.Context, record calibre
 	return record.id, nil
 }
 
+func (c calibreEbookCatalog) verifyLogin(ctx context.Context) error {
+	res, err := c.get(ctx, "/opds")
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
+}
+
 func (c calibreEbookCatalog) get(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build Calibre-Web request")
 	}
-	req.SetBasicAuth("admin", c.password)
+	req.SetBasicAuth(calibreUsername(c.username), c.password)
 	res, err := c.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("reach Calibre-Web: %w", err)

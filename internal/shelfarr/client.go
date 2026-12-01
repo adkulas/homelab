@@ -14,19 +14,24 @@ import (
 )
 
 const settingsPath = "/admin/settings"
+const legacyUsername = "household"
 
 type Client struct {
-	base string
-	http http.Client
+	base     string
+	http     http.Client
+	username string
 }
 
-func New(base string, httpClient *http.Client) *Client {
+func New(base string, httpClient *http.Client, username string) *Client {
+	if username == "" {
+		username = legacyUsername
+	}
 	// Each reconciliation gets its own Rails session and CSRF tokens.
 	jar, _ := cookiejar.New(nil)
 	client := *httpClient
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{base: base, http: client}
+	return &Client{base: base, http: client, username: username}
 }
 
 func (c *Client) NeedsSetup(ctx context.Context) (bool, error) {
@@ -49,7 +54,7 @@ func (c *Client) Initialize(ctx context.Context, password string) error {
 		return err
 	}
 	status, location, _, err := c.request(ctx, http.MethodPost, "/sign_up", csrf, url.Values{
-		"user[name]": {"Household"}, "user[username]": {"household"},
+		"user[name]": {"Household"}, "user[username]": {c.username},
 		"user[password]": {password}, "user[password_confirmation]": {password},
 	})
 	if err != nil {
@@ -65,7 +70,7 @@ func (c *Client) Initialize(ctx context.Context, password string) error {
 }
 
 func (c *Client) Reconcile(ctx context.Context, password, hardcoverToken string) error {
-	if err := c.signIn(ctx, password); err != nil {
+	if err := c.EnsureAdministrator(ctx, password); err != nil {
 		return err
 	}
 	settings := url.Values{
@@ -99,7 +104,7 @@ func (c *Client) saveSettings(ctx context.Context, settings url.Values) error {
 }
 
 func (c *Client) signIn(ctx context.Context, password string) error {
-	return c.signInAs(ctx, "household", password)
+	return c.signInAs(ctx, c.username, password)
 }
 
 func (c *Client) signInAs(ctx context.Context, username, password string) error {
@@ -107,7 +112,7 @@ func (c *Client) signInAs(ctx context.Context, username, password string) error 
 	if err != nil {
 		return err
 	}
-	status, _, _, err := c.request(ctx, http.MethodPost, "/session", csrf, url.Values{
+	status, location, _, err := c.request(ctx, http.MethodPost, "/session", csrf, url.Values{
 		"username": {username}, "password": {password},
 	})
 	if err != nil {
@@ -115,6 +120,9 @@ func (c *Client) signInAs(ctx context.Context, username, password string) error 
 	}
 	if status != http.StatusFound && status != http.StatusSeeOther {
 		return fmt.Errorf("Shelfarr household sign-in returned HTTP %d", status)
+	}
+	if hasPath(location, "/session/new") {
+		return ErrLoginRejected
 	}
 	return nil
 }
@@ -203,6 +211,6 @@ func (c *Client) CreateReader(ctx context.Context, administratorPassword, userna
 	if (status != http.StatusFound && status != http.StatusSeeOther) || !hasPath(location, "/admin/users") {
 		return fmt.Errorf("Shelfarr did not create the ordinary reader (HTTP %d)", status)
 	}
-	reader := New(c.base, &c.http)
+	reader := New(c.base, &c.http, "")
 	return reader.signInAs(ctx, username, password)
 }

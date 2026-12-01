@@ -101,6 +101,10 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 		return
 	}
 	spec := fixture.Spec
+	if strings.EqualFold(spec.Username, secrets.BookUsername) {
+		report.add("VERIFY_AUDIOBOOK_FIXTURE_INVALID", "ordinary Shelfarr fixture account", "Use an account distinct from the configured book administrator.", false)
+		return
+	}
 	sourceLog := spec.SourceLog
 	if !filepath.IsAbs(sourceLog) {
 		sourceLog = filepath.Join(filepath.Dir(request.legalAudiobookFixturePath), sourceLog)
@@ -124,8 +128,8 @@ func verifyLegalAudiobook(ctx context.Context, declared config.MediaStack, reque
 		report.add("VERIFY_AUDIOBOOK_FIXTURE_NOT_FRESH", "fresh audiobook torrent", "Use a disposable Staging project without the fixture torrent.", false)
 		return
 	}
-	shelf := shelfarr.New(base(env.Ports.Shelfarr), client)
-	operator := shelfarr.New(base(env.Ports.Shelfarr), client)
+	shelf := shelfarr.New(base(env.Ports.Shelfarr), client, secrets.BookUsername)
+	operator := shelfarr.New(base(env.Ports.Shelfarr), client, secrets.BookUsername)
 	if err := operator.AdministratorSession(ctx, secrets.Jellyfin.Password); err != nil {
 		report.add("VERIFY_AUDIOBOOK_REQUEST_FAILED", "Shelfarr operator session", err.Error(), false)
 		return

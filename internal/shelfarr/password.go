@@ -1,6 +1,7 @@
 package shelfarr
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,4 +16,10 @@ func AcceptsInitialPassword(password string) bool {
 		strings.ContainsAny(password, "abcdefghijklmnopqrstuvwxyz") &&
 		strings.ContainsAny(password, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") &&
 		strings.ContainsAny(password, "0123456789")
+}
+
+var usernamePattern = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+func AcceptsUsername(username string) bool {
+	return usernamePattern.MatchString(username)
 }

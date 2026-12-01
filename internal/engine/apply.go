@@ -37,6 +37,7 @@ type ApplyReport struct {
 }
 
 type environmentSecrets struct {
+	BookUsername       string
 	HardcoverToken     string
 	Scope              *config.SecretScope
 	Houndarr           companions.AdminCredentials
@@ -261,7 +262,7 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 		}
 		bookSecrets = selected
 	}
-	if err := startShelfarr(ctx, plan, environment.ProjectName, bookSecrets.Jellyfin.Password, bookSecrets.HardcoverToken); err != nil {
+	if err := startShelfarr(ctx, plan, environment.ProjectName, bookSecrets.BookUsername, bookSecrets.Jellyfin.Password, bookSecrets.HardcoverToken); err != nil {
 		return ApplyReport{}, err
 	}
 	if err := startAudiobookshelf(ctx, plan, environment.ProjectName, audiobookshelf.Credentials{Username: bookSecrets.Jellyfin.Username, Password: bookSecrets.Jellyfin.Password}); err != nil {
@@ -274,7 +275,7 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 		QBittorrentUsername: secrets.QBittorrent.Username,
 		QBittorrentPassword: secrets.QBittorrent.Password,
 	}
-	if err := shelfarr.New("http://"+shelfarrAddress, shelfarrHTTPClient()).ReconcileAcquisition(ctx, bookSecrets.Jellyfin.Password, bookAcquisition); err != nil {
+	if err := shelfarr.New("http://"+shelfarrAddress, shelfarrHTTPClient(), bookSecrets.BookUsername).ReconcileAcquisition(ctx, bookSecrets.Jellyfin.Password, bookAcquisition); err != nil {
 		return ApplyReport{}, fmt.Errorf("reconcile Shelfarr book acquisition: %w", err)
 	}
 	if environment.SeriesAutomation != nil {
@@ -292,7 +293,7 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 			return ApplyReport{}, fmt.Errorf("reconcile series companions: %w", err)
 		}
 	}
-	if err := prepareCalibreWeb(ctx, plan, environment, declared.Spec.Defaults, bookSecrets.Jellyfin.Password); err != nil {
+	if err := prepareCalibreWeb(ctx, plan, environment, declared.Spec.Defaults, bookSecrets.BookUsername, bookSecrets.Jellyfin.Password); err != nil {
 		return ApplyReport{}, err
 	}
 	if restoreDrillConfirmed {
@@ -633,7 +634,10 @@ func environmentSecretsFromDocument(document environmentSecretDocument) (environ
 	if document.QBittorrent.Username == "" || document.QBittorrent.Password == "" {
 		return environmentSecrets{}, fmt.Errorf("selected Environment secrets require qbittorrent.username and qbittorrent.password; run media-stack init with the new keys to migrate this SOPS document without overwriting existing values")
 	}
-	return environmentSecrets{Scope: document.Scope, HardcoverToken: document.Hardcover.APIToken, Houndarr: companions.AdminCredentials{Username: document.Houndarr.Username, Password: document.Houndarr.Password}, CleanuparrKey: document.Cleanuparr.APIKey, CleanuparrAdmin: companions.AdminCredentials{Username: document.Cleanuparr.Username, Password: document.Cleanuparr.Password}, OpenVPN: credentials, ProfilarrKey: document.Profilarr.APIKey, Jellyfin: jellyfin.Credentials{Username: document.Jellyfin.Username, Password: document.Jellyfin.Password}, JellyfinRefreshKey: document.JellyfinRefresh.APIKey, QBittorrent: qbittorrent.Credentials{Username: document.QBittorrent.Username, Password: document.QBittorrent.Password}}, nil
+	if document.BookAdmin.Username != "" && !shelfarr.AcceptsUsername(document.BookAdmin.Username) {
+		return environmentSecrets{}, fmt.Errorf("selected Environment bookAdmin.username must use 1 to 64 lowercase letters, digits, or underscores")
+	}
+	return environmentSecrets{BookUsername: document.BookAdmin.Username, Scope: document.Scope, HardcoverToken: document.Hardcover.APIToken, Houndarr: companions.AdminCredentials{Username: document.Houndarr.Username, Password: document.Houndarr.Password}, CleanuparrKey: document.Cleanuparr.APIKey, CleanuparrAdmin: companions.AdminCredentials{Username: document.Cleanuparr.Username, Password: document.Cleanuparr.Password}, OpenVPN: credentials, ProfilarrKey: document.Profilarr.APIKey, Jellyfin: jellyfin.Credentials{Username: document.Jellyfin.Username, Password: document.Jellyfin.Password}, JellyfinRefreshKey: document.JellyfinRefresh.APIKey, QBittorrent: qbittorrent.Credentials{Username: document.QBittorrent.Username, Password: document.QBittorrent.Password}}, nil
 }
 
 func decryptSelectedEnvironmentSecrets(ctx context.Context, configPath string, environment config.Environment) (environmentSecrets, error) {

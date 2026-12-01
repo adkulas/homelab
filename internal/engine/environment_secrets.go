@@ -15,6 +15,9 @@ type siteVPNSecretDocument struct {
 }
 
 type environmentSecretDocument struct {
+	BookAdmin struct {
+		Username string `yaml:"username,omitempty"`
+	} `yaml:"bookAdmin,omitempty"`
 	Hardcover struct {
 		APIToken string `yaml:"apiToken,omitempty"`
 	} `yaml:"hardcover,omitempty"`

@@ -50,8 +50,14 @@ see [installation and automatic first run](#installation-and-automatic-first-run
 After `media-stack apply`, open `http://shelfarr.home` for Production or
 `http://shelfarr-staging.home` for Staging. The laptop routes are
 `http://shelfarr.laptop.home` and `http://shelfarr.staging.laptop.home`.
-Sign in as `household` with the selected Environment's Jellyfin password. Apply
-sets the initial display name to **Household**. The
+Sign in with the selected Environment's Jellyfin password and the administrator
+username in its SOPS document at `bookAdmin.username`. The Home Host uses the
+same username in Shelfarr and Calibre-Web. Documents without this optional field
+use `household` for Shelfarr and `admin` for Calibre-Web. Use 1 to 64 lowercase
+letters, digits, or underscores for the shared book username. Apply renames the
+two original administrator accounts in place once it verifies their existing
+password. Additional accounts and their state remain independent. Shelfarr uses
+**Household** as the initial display name. The
 initial password must satisfy Shelfarr's password rules (at least 12 characters,
 at most 72 bytes, with uppercase and lowercase letters and a digit). If
 `media-stack doctor` reports an incompatible password, change the Jellyfin
@@ -113,7 +119,7 @@ Run `media-stack init`, `doctor`, then `apply` for the selected Site, Stack Inst
    services/media/import-ebook "/srv/media/staging/books/ebooks/ready/My Book.epub"
    ```
 
-2. Open `http://calibre-web-staging.home` and sign in as `admin` with Staging's existing Jellyfin household password. Additional local accounts can have download permission. The primary Production hostname is `calibre-web.home`. Laptop routes are `calibre-web.staging.laptop.home` and `calibre-web.laptop.home`.
+2. Open `http://calibre-web-staging.home` and sign in with Staging's configured `bookAdmin.username` and Jellyfin household password. Additional local accounts can have download permission. The primary Production hostname is `calibre-web.home`. Laptop routes are `calibre-web.staging.laptop.home` and `calibre-web.laptop.home`.
 3. Find the title and check that its **one book record offers both EPUB and AZW3**. The publisher deposits a complete copy in the watched inbox. If either format is missing, keep the ready source, inspect the CWA processing status and failed imports, and correct the reported error. Check the existing record before publishing again. Remove the ready source only after verifying both formats. Calibre owns `books/calibre` alongside the media share.
 4. On the **11th-generation 2024 base Kindle**, join home Wi-Fi, open the primary Staging hostname in the stock browser, sign in and download AZW3 from that record. Disconnect Wi-Fi, open the local download, and turn a page. Record date, device/firmware, Staging revision, hostname, title and each result on [#160](https://github.com/adkulas/homelab/issues/160) for Promotion. **Physical Kindle result pending.** The repeatable Docker rehearsal exercises authenticated local downloads with `MEDIA_STACK_LIVE_CALIBRE=1 go test ./internal/engine -run '^TestCalibreOwnedEPUBDownloadsBothFormats$' -count=1`.
 

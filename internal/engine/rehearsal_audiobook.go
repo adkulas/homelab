@@ -198,6 +198,7 @@ func (scenario *bookRehearsal) createCredentials(run *rehearsal) error {
 			return blocker("APPLICATION_CREDENTIALS_INVALID", "Check the pinned application password requirements.")
 		}
 	}
+	run.secrets.BookUsername = "rehearsal"
 	run.secrets.Jellyfin = jellyfin.Credentials{Username: "rehearsal", Password: passwords[0]}
 	run.secrets.QBittorrent = qbittorrent.Credentials{Username: "rehearsal", Password: passwords[1]}
 	scenario.readerPassword = passwords[2]
@@ -223,7 +224,7 @@ func (*bookRehearsal) startQBittorrent(ctx context.Context, run *rehearsal) erro
 }
 
 func (scenario *bookRehearsal) startBookApps(ctx context.Context, run *rehearsal, client *http.Client, prowlarrKey string) error {
-	shelf := shelfarr.New(run.appURL("shelfarr"), client)
+	shelf := shelfarr.New(run.appURL("shelfarr"), client, run.secrets.BookUsername)
 	setup, err := waitForBookService(ctx, "Shelfarr login", shelf.NeedsSetup)
 	password := run.secrets.Jellyfin.Password
 	if err != nil || !setup || shelf.Initialize(ctx, password) != nil {
@@ -286,7 +287,7 @@ type rehearsalReceipt struct {
 }
 
 func (scenario *bookRehearsal) fixtures(ctx context.Context, run *rehearsal) error {
-	shelf := shelfarr.New(run.appURL("shelfarr"), shelfarrHTTPClient())
+	shelf := shelfarr.New(run.appURL("shelfarr"), shelfarrHTTPClient(), run.secrets.BookUsername)
 	if err := shelf.CreateReader(ctx, run.secrets.Jellyfin.Password, fixtureReader, scenario.readerPassword); err != nil {
 		return rehearsalFailed("SHELFARR_READER_REJECTED", "Shelfarr did not accept and authenticate the fixture's ordinary account.")
 	}

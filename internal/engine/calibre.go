@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +16,14 @@ import (
 //go:embed calibre_setup.py
 var calibreSetup string
 
-func prepareCalibreWeb(ctx context.Context, plan Plan, env config.Environment, defaults config.Defaults, password string) error {
+func calibreUsername(username string) string {
+	if username == "" {
+		return "admin"
+	}
+	return username
+}
+
+func prepareCalibreWeb(ctx context.Context, plan Plan, env config.Environment, defaults config.Defaults, username, password string) error {
 	if password == "" {
 		return fmt.Errorf("Calibre-Web requires the selected Environment household password")
 	}
@@ -23,7 +31,7 @@ func prepareCalibreWeb(ctx context.Context, plan Plan, env config.Environment, d
 		return err
 	}
 	// Compose normally consumes stdin. Use a private plan file so the bootstrap
-	// container receives the household password on stdin before publishing its port.
+	// container receives the household credentials on stdin before publishing its port.
 	f, err := os.CreateTemp("", "calibre-compose-*.yaml")
 	if err != nil {
 		return err
@@ -46,7 +54,11 @@ func prepareCalibreWeb(ctx context.Context, plan Plan, env config.Environment, d
 	if plan.rehearsal != nil {
 		cmd = plan.rehearsal.Daemon.command(ctx, args...)
 	}
-	cmd.Stdin = strings.NewReader(password)
+	credentials, err := json.Marshal(map[string]string{"username": calibreUsername(username), "password": password})
+	if err != nil {
+		return fmt.Errorf("encode Calibre-Web household credentials: %w", err)
+	}
+	cmd.Stdin = strings.NewReader(string(credentials))
 	output, err := cmd.Output()
 	status := strings.TrimSpace(string(output))
 	restart := strings.HasSuffix(status, "calibre-ready-restart")
@@ -83,7 +95,7 @@ func observeCalibrePolicy(ctx context.Context, plan Plan) error {
 
 func CalibreWebConfigurationContract() []contractmodel.Setting {
 	return []contractmodel.Setting{
-		contractmodel.Fixed("household.username", "Initial local login", "admin", "The image's initial local administrator owns the first household login.", "initialize"),
+		contractmodel.SensitiveDerived("household.username", "Household administrator username", "selected Stack Instance Environment SOPS document#bookAdmin.username", "Apply uses the configured username for the local administrator and renames the original admin account in place. Without this field, the username is admin.", "Keep the original account available for the migration.", "initialize", "reconcile", "verify"),
 		contractmodel.SensitiveDerived("household.password", "Initial household password", "selected Stack Instance Environment SOPS document#jellyfin.password", "The initial local account uses this Environment's existing household password.", "After initialization, manage accounts and password changes in Calibre-Web.", "initialize"),
 		contractmodel.Fixed("conversion.target", "Conversion target", "azw3", "Convert incoming EPUBs automatically and retain the EPUB on the same record.", "reconcile"),
 		contractmodel.Fixed("downloads.embed-metadata", "Embed metadata in downloads", false, "Calibre-Web serves the stored formats directly so the retained EPUB downloads with its original bytes.", "reconcile"),

@@ -83,7 +83,21 @@ func observeApplications(ctx context.Context, request PlanRequest, plan Plan) []
 		return deferredApplication("sonarr", err)
 	}
 
-	actions := applicationPlanAction("calibre-web", observeCalibrePolicy(ctx, plan))
+	calibreErr := observeCalibrePolicy(ctx, plan)
+	if calibreErr == nil && secrets.BookUsername != "" {
+		catalog := calibreEbookCatalog{
+			client: observationHTTPClient(), base: "http://" + environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.CalibreWeb),
+			username: secrets.BookUsername, password: secrets.Jellyfin.Password,
+		}
+		calibreErr = catalog.verifyLogin(ctx)
+		if calibreErr != nil {
+			catalog.username = ""
+			if catalog.verifyLogin(ctx) == nil {
+				calibreErr = errPlannedMutation
+			}
+		}
+	}
+	actions := applicationPlanAction("calibre-web", calibreErr)
 	qbitAddress := environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.QBittorrent)
 	qbitClient := qbittorrent.New("http://"+qbitAddress, observationHTTPClient())
 	if err := qbitClient.Login(ctx, secrets.QBittorrent.Username, secrets.QBittorrent.Password); err != nil {
@@ -152,7 +166,8 @@ func observeApplications(ctx context.Context, request PlanRequest, plan Plan) []
 	}
 	actions = append(actions, applicationPlanAction("audiobookshelf", audioErr)...)
 
-	shelf := shelfarr.New("http://"+environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Shelfarr), observationHTTPClient())
+	shelfAddress := "http://" + environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Shelfarr)
+	shelf := shelfarr.New(shelfAddress, observationHTTPClient(), secrets.BookUsername)
 	needsSetup, shelfErr := shelf.NeedsSetup(ctx)
 	hasToken := strings.TrimSpace(secrets.HardcoverToken) != ""
 	if shelfErr == nil {
@@ -161,6 +176,12 @@ func observeApplications(ctx context.Context, request PlanRequest, plan Plan) []
 		} else {
 			var matches bool
 			matches, shelfErr = shelf.SettingsMatch(ctx, secrets.Jellyfin.Password, hasToken)
+			if secrets.BookUsername != "" && errors.Is(shelfErr, shelfarr.ErrLoginRejected) {
+				legacy := shelfarr.New(shelfAddress, observationHTTPClient(), "")
+				if legacy.AdministratorSession(ctx, secrets.Jellyfin.Password) == nil {
+					shelfErr = errPlannedMutation
+				}
+			}
 			if shelfErr == nil && !matches {
 				shelfErr = errPlannedMutation
 			}

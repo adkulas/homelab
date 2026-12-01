@@ -31,13 +31,13 @@ func startRehearsalCalibre(ctx context.Context, run *rehearsal, client *http.Cli
 	}
 	run.releasePort("calibre-web")
 	password := run.secrets.Jellyfin.Password
-	if err := prepareCalibreWeb(ctx, run.plan, declared.Spec.Environments["staging"], declared.Spec.Defaults, password); err != nil {
+	if err := prepareCalibreWeb(ctx, run.plan, declared.Spec.Environments["staging"], declared.Spec.Defaults, run.secrets.BookUsername, password); err != nil {
 		return rehearsalFailed("CALIBRE_SETUP_FAILED", "Check the pinned Calibre-Web bootstrap, data directories and Compose mounts.")
 	}
 	if err := run.checkPorts(ctx, "calibre-web", "calibre-web", 8083); err != nil {
 		return err
 	}
-	catalog := calibreEbookCatalog{client: client, base: run.appURL("calibre-web"), password: password}
+	catalog := calibreEbookCatalog{client: client, base: run.appURL("calibre-web"), username: run.secrets.BookUsername, password: password}
 	if _, err := waitForBookService(ctx, "Calibre-Web catalog", func(ctx context.Context) (bool, error) {
 		_, err := catalog.records(ctx, "homelab rehearsal")
 		return true, err

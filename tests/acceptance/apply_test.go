@@ -879,7 +879,7 @@ EOF
 	writeFile(t, filepath.Join(binDirectory, "docker"), []byte(`#!/bin/sh
   case "$*" in
     "compose -f - exec -T calibre-web /lsiopy/bin/python -c "*" observe") cat >/dev/null; echo "${CALIBRE_POLICY:-calibre-ready}"; exit 0 ;;
-    "compose -f "*"/calibre-compose-"*" run --rm --no-deps -T --entrypoint "*) test "$(cat)" = fixture-jellyfin-password || exit 1; printf 'calibre-ready\n'; exit 0 ;;
+    "compose -f "*"/calibre-compose-"*" run --rm --no-deps -T --entrypoint "*) test "$(cat)" = '{"password":"fixture-jellyfin-password","username":"admin"}' || exit 1; printf 'calibre-ready\n'; exit 0 ;;
   esac
   if [ -n "$APPLY_REAL_PROFILARR" ]; then
     if [ "$1" = start ] && [ "$APPLY_PROFILARR_FAULT" = restart ]; then exit 1; fi

@@ -11,7 +11,7 @@ import (
 	"github.com/adkulas/homelab/internal/topology"
 )
 
-func startShelfarr(ctx context.Context, plan Plan, projectName, password, token string) error {
+func startShelfarr(ctx context.Context, plan Plan, projectName, username, password, token string) error {
 	running, err := runDockerCompose(ctx, plan, "ps", "-q", "shelfarr")
 	if err != nil {
 		return fmt.Errorf("inspect Shelfarr: %w", err)
@@ -19,7 +19,7 @@ func startShelfarr(ctx context.Context, plan Plan, projectName, password, token 
 	initialized := false
 	if strings.TrimSpace(string(running)) != "" {
 		if address, err := publishedWebAddress(ctx, plan, "shelfarr", false); err == nil {
-			client := shelfarr.New(address, shelfarrHTTPClient())
+			client := shelfarr.New(address, shelfarrHTTPClient(), username)
 			needsSetup, err := client.NeedsSetup(ctx)
 			initialized = err == nil && !needsSetup
 		}
@@ -29,7 +29,7 @@ func startShelfarr(ctx context.Context, plan Plan, projectName, password, token 
 		if err != nil {
 			return err
 		}
-		client, needsSetup, err := startShelfarrServer(ctx, Plan{compose: setup}, true)
+		client, needsSetup, err := startShelfarrServer(ctx, Plan{compose: setup}, true, username)
 		if err != nil {
 			return err
 		}
@@ -42,7 +42,7 @@ func startShelfarr(ctx context.Context, plan Plan, projectName, password, token 
 			return err
 		}
 	}
-	client, needsSetup, err := startShelfarrServer(ctx, plan, false)
+	client, needsSetup, err := startShelfarrServer(ctx, plan, false, username)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func shelfarrHTTPClient() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second}
 }
 
-func startShelfarrServer(ctx context.Context, plan Plan, private bool) (*shelfarr.Client, bool, error) {
+func startShelfarrServer(ctx context.Context, plan Plan, private bool, username string) (*shelfarr.Client, bool, error) {
 	if _, err := runDockerCompose(ctx, plan, "up", "-d", "shelfarr"); err != nil {
 		return nil, false, fmt.Errorf("start Shelfarr: %w", err)
 	}
@@ -70,7 +70,7 @@ func startShelfarrServer(ctx context.Context, plan Plan, private bool) (*shelfar
 	if err != nil {
 		return nil, false, err
 	}
-	client := shelfarr.New(address, shelfarrHTTPClient())
+	client := shelfarr.New(address, shelfarrHTTPClient(), username)
 	needsSetup, err := waitForBookService(ctx, "Shelfarr login", client.NeedsSetup)
 	return client, needsSetup, err
 }

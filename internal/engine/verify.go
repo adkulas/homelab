@@ -270,7 +270,7 @@ func restartShelfarrForBookVerification(ctx context.Context, plan Plan, address 
 	if _, err := runDockerCompose(ctx, plan, "restart", "shelfarr"); err != nil {
 		return err
 	}
-	client := shelfarr.New(address, &http.Client{Timeout: 10 * time.Second})
+	client := shelfarr.New(address, &http.Client{Timeout: 10 * time.Second}, "")
 	needsSetup, err := waitForBookService(ctx, "Shelfarr sign-in", client.NeedsSetup)
 	if needsSetup {
 		return fmt.Errorf("Shelfarr lost its existing setup")

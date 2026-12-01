@@ -49,7 +49,7 @@ func TestReconcileAuthenticatesAndSubmitsOwnedSettings(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, token := range []string{"", "first-token", "first-token", "changed-token"} {
-		client := shelfarr.New(server.URL, server.Client())
+		client := shelfarr.New(server.URL, server.Client(), "")
 		if err := client.Reconcile(context.Background(), password, token); err != nil {
 			t.Fatal(err)
 		}

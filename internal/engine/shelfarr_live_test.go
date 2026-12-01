@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,12 +20,10 @@ import (
 	"github.com/adkulas/homelab/internal/topology"
 )
 
-func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
-	if os.Getenv("MEDIA_STACK_LIVE_SHELFARR") != "1" {
-		t.Skip("set MEDIA_STACK_LIVE_SHELFARR=1 for the pinned service and Open Library")
-	}
+func shelfarrTestProject(t *testing.T) (context.Context, Plan, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	versions, err := config.LoadVersions("../../services/media/versions.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -55,8 +54,16 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 			t.Errorf("clean up disposable Shelfarr: %v: %s", err, out)
 		}
 	})
+	return ctx, plan, project
+}
+
+func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
+	if os.Getenv("MEDIA_STACK_LIVE_SHELFARR") != "1" {
+		t.Skip("set MEDIA_STACK_LIVE_SHELFARR=1 for the pinned service and Open Library")
+	}
+	ctx, plan, project := shelfarrTestProject(t)
 	const password = "ShelfarrHousehold1"
-	if err := startShelfarr(ctx, plan, project, password, ""); err != nil {
+	if err := startShelfarr(ctx, plan, project, "", password, ""); err != nil {
 		t.Fatal(err)
 	}
 	base, err := publishedWebAddress(ctx, plan, "shelfarr", true)
@@ -160,12 +167,8 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 	}
 
 	for _, token := range []string{"fixture-token-one", "fixture-token-one", "fixture-token-two"} {
-		if err := startShelfarr(ctx, plan, project, password, token); err != nil {
+		if err := startShelfarr(ctx, plan, project, "", password, token); err != nil {
 			t.Fatal(err)
-		}
-		visible, err := shelfarr.New(base, observationHTTPClient()).SettingsMatch(ctx, password, true)
-		if err != nil || !visible {
-			t.Fatalf("Shelfarr plan could not observe the visible settings: %v", err)
 		}
 		// The browser intentionally masks this field. Check that the pinned
 		// app resolves the written token without printing either value.
@@ -174,6 +177,10 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 			t.Fatal("Shelfarr did not retain the token written through authenticated settings")
 		}
 	}
+	visible, err := shelfarr.New(base, observationHTTPClient(), "").SettingsMatch(ctx, password, true)
+	if err != nil || !visible {
+		t.Fatalf("Shelfarr plan could not observe the visible settings: %v", err)
+	}
 	acquisition := shelfarr.Acquisition{
 		ProwlarrKey:         "fixture-prowlarr-key",
 		QBittorrentURL:      "http://qbittorrent:18080",
@@ -181,7 +188,7 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 		QBittorrentPassword: "fixture-qbittorrent-password",
 	}
 	for i := 0; i < 2; i++ {
-		if err := shelfarr.New(base, shelfarrHTTPClient()).ReconcileAcquisition(ctx, password, acquisition); err != nil {
+		if err := shelfarr.New(base, shelfarrHTTPClient(), "").ReconcileAcquisition(ctx, password, acquisition); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,4 +200,33 @@ func TestDisposableShelfarrRequestsAndSettings(t *testing.T) {
 		t.Fatal("pinned Shelfarr did not retain the acquisition settings and single download client")
 	}
 
+}
+
+func TestDisposableShelfarrAdministratorRename(t *testing.T) {
+	if os.Getenv("MEDIA_STACK_LIVE_SHELFARR") != "1" {
+		t.Skip("set MEDIA_STACK_LIVE_SHELFARR=1 for the pinned service")
+	}
+	ctx, plan, project := shelfarrTestProject(t)
+	const password = "ShelfarrHousehold1"
+	const username = "fixture_master"
+	if err := startShelfarr(ctx, plan, project, "", password, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := startShelfarr(ctx, plan, project, username, password, ""); err != nil {
+			t.Fatalf("apply configured Shelfarr administrator: %v", err)
+		}
+	}
+	base, err := publishedWebAddress(ctx, plan, "shelfarr", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := shelfarr.New(base, observationHTTPClient(), "")
+	if _, err := legacy.SettingsMatch(ctx, password, false); !errors.Is(err, shelfarr.ErrLoginRejected) {
+		t.Fatalf("expected legacy Shelfarr login to be rejected, got %v", err)
+	}
+	renamed := shelfarr.New(base, observationHTTPClient(), username)
+	if matches, err := renamed.SettingsMatch(ctx, password, false); err != nil || !matches {
+		t.Fatalf("expected configured Shelfarr administrator to read reconciled settings, got %v", err)
+	}
 }

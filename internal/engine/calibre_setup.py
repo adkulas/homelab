@@ -1,4 +1,5 @@
 """Bootstrap the pinned Calibre-Web Automated image before its port is published."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -6,7 +7,7 @@ import sqlite3
 import sys
 import tempfile
 
-from werkzeug.security import generate_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Path("/app/calibre-web-automated")
 sys.path.insert(0, str(app / "scripts"))
@@ -48,9 +49,10 @@ if observe:
     print("calibre-ready" if current == desired and embed_on_download == 0 and not pending_restart.exists() else "drift")
     sys.exit(0)
 
-password = sys.stdin.read()
-if not password:
-    raise ValueError("missing household password")
+credentials = json.load(sys.stdin)
+username, password = credentials["username"], credentials["password"]
+if not username or not password:
+    raise ValueError("missing household credentials")
 
 fresh = not db.exists()
 if fresh:
@@ -60,8 +62,8 @@ if fresh:
         target = Path(tmp) / "app.db"
         shutil.copyfile(app / "empty_library/app.db", target)
         with sqlite3.connect(target) as con:
-            changed = con.execute("UPDATE user SET password = ? WHERE id = 1",
-                                  (generate_password_hash(password),))
+            changed = con.execute("UPDATE user SET name = ?, password = ? WHERE id = 1 AND (role & 1) = 1",
+                                  (username, generate_password_hash(password)))
             if changed.rowcount != 1:
                 raise ValueError("missing initial local account")
             con.execute("DELETE FROM flask_settings")
@@ -71,6 +73,17 @@ if fresh:
 # Calibre-Web normally exports a new file with catalog metadata embedded.
 # Serve the retained original format directly on authenticated downloads.
 with sqlite3.connect(db) as con:
+    if not fresh and username != "admin":
+        con.execute("BEGIN IMMEDIATE")
+        account = con.execute("SELECT name, password FROM user WHERE id = 1 AND (role & 1) = 1").fetchone()
+        if account is None or not check_password_hash(account[1], password):
+            raise ValueError("cannot authenticate the original local administrator")
+        if account[0] != username:
+            collision = con.execute("SELECT 1 FROM user WHERE lower(name) = lower(?) AND id != 1", (username,)).fetchone()
+            if account[0] != "admin" or collision:
+                raise ValueError("configured username cannot replace the existing local account")
+            pending_restart.touch(mode=0o600, exist_ok=True)
+            con.execute("UPDATE user SET name = ? WHERE id = 1", (username,))
     embed_on_download, = con.execute("SELECT config_embed_metadata FROM settings").fetchone()
     if embed_on_download != 0:
         # A later apply must still recreate a running process if this apply

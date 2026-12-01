@@ -64,7 +64,8 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	const password = "disposable ebook rehearsal"
-	if err := prepareCalibreWeb(ctx, plan, env, defaults, password); err != nil {
+	const username = "fixture_master"
+	if err := prepareCalibreWeb(ctx, plan, env, defaults, "", password); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := runDockerCompose(ctx, plan, "exec", "-T", "calibre-web", "sqlite3", "/config/cwa.db", "UPDATE cwa_settings SET auto_convert=0"); err != nil {
@@ -73,7 +74,7 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 	if err := observeCalibrePolicy(ctx, plan); !errors.Is(err, errPlannedMutation) {
 		t.Fatalf("expected conversion drift: %v", err)
 	}
-	if err := prepareCalibreWeb(ctx, plan, env, defaults, password); err != nil {
+	if err := prepareCalibreWeb(ctx, plan, env, defaults, "", password); err != nil {
 		t.Fatal(err)
 	}
 	if err := observeCalibrePolicy(ctx, plan); err != nil {
@@ -87,19 +88,25 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 	if err := observeCalibrePolicy(ctx, plan); !errors.Is(err, errPlannedMutation) {
 		t.Fatalf("pending restart must remain visible as drift: %v", err)
 	}
-	if err := prepareCalibreWeb(ctx, plan, env, defaults, password); err != nil {
+	if err := prepareCalibreWeb(ctx, plan, env, defaults, "", password); err != nil {
 		t.Fatal(err)
 	}
 	if err := observeCalibrePolicy(ctx, plan); err != nil {
 		t.Fatalf("policy after recovering pending restart: %v", err)
 	}
+	if err := prepareCalibreWeb(ctx, plan, env, defaults, username, password); err != nil {
+		t.Fatalf("rename existing Calibre-Web administrator: %v", err)
+	}
+	if err := prepareCalibreWeb(ctx, plan, env, defaults, username, password); err != nil {
+		t.Fatalf("repeat renamed Calibre-Web apply: %v", err)
+	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	download := func(path, pass string) (int, []byte) {
+	downloadAs := func(path, login, pass string) (int, []byte) {
 		req, err := http.NewRequestWithContext(ctx, "GET", base+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.SetBasicAuth("admin", pass)
+		req.SetBasicAuth(login, pass)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -111,8 +118,11 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 		}
 		return res.StatusCode, body
 	}
-	if status, _ := download("/opds", "admin123"); status != 401 {
-		t.Fatalf("factory credential returned %d", status)
+	download := func(path, pass string) (int, []byte) {
+		return downloadAs(path, username, pass)
+	}
+	if status, _ := downloadAs("/opds", "admin", password); status != 401 {
+		t.Fatalf("legacy administrator username returned %d", status)
 	}
 	if status, _ := download("/opds", password); status != 200 {
 		t.Fatalf("household login returned %d", status)
@@ -184,7 +194,7 @@ func TestCalibreOwnedEPUBDownloadsBothFormats(t *testing.T) {
 	if len(token) != 2 {
 		t.Fatal("login form has no CSRF token")
 	}
-	login, err := browser.PostForm(base+"/login", url.Values{"username": {"admin"}, "password": {password}, "csrf_token": {string(token[1])}})
+	login, err := browser.PostForm(base+"/login", url.Values{"username": {username}, "password": {password}, "csrf_token": {string(token[1])}})
 	if err != nil {
 		t.Fatal(err)
 	}
