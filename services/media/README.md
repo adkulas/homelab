@@ -176,7 +176,7 @@ media-stack config describe --service sonarr
 media-stack config describe --service sonarr --output json
 ```
 
-The command covers Gluetun, qBittorrent, Prowlarr, Sonarr, Radarr, Profilarr, Jellyfin, Seerr, Houndarr, and Cleanuparr. Omitting `--service` returns all ten in stable order; `--service` accepts exactly those lowercase names. Human output groups settings by control class, while `--output json` emits `homelab.media-stack/configuration-contract/v1alpha1`. Each setting includes its semantic source, type or allowed values when applicable, sensitivity, lifecycle, implementation status, and operator-change guidance. Secret entries describe only their SOPS path or generated source and never include resolved values.
+Omitting `--service` returns all services in stable order. Use a lowercase service name such as `prowlarr` or `flaresolverr` to filter the contract. Human output groups settings by control class, while `--output json` emits `homelab.media-stack/configuration-contract/v1alpha1`. Each setting includes its semantic source, type or allowed values when applicable, sensitivity, lifecycle, implementation status, and operator-change guidance. Secret entries describe only their SOPS path or generated source and never include resolved values.
 
 Sonarr and Radarr naming are Externally Synchronized Policies owned by the pinned Profilarr fixtures, not Declared Configuration. Every service also states that absent upstream settings are Unmanaged Configuration that `media-stack` does not promise to observe, apply, or repair. A service-setting change must update its source-adjacent contract metadata and this runbook in the same change.
 
@@ -629,6 +629,12 @@ publishes the selected Environment's qBittorrent Web UI port to that same contai
 `http://qbittorrent:<Environment qBittorrent port>` endpoint without granting qBittorrent an independent route. Later tickets extend `apply` to the
 other services and application reconciliation.
 
+### Enable FlareSolverr for Prowlarr
+
+Set `spec.media.environments.<name>.flaresolverrEnabled: true` for the selected Environment in the Stack Instance. The setting defaults to `false` and applies only to that Environment. Run `plan` to preview the changes, then `apply` to start the helper and reconcile the proxy named `FlareSolverr (Media Stack)` with a generated ownership suffix. Prowlarr reaches the helper at `http://flaresolverr:8191` over the application network. The helper has no published Host port or LAN route.
+
+In Prowlarr, add the `flaresolverr` tag to any indexer you want to use with the shared proxy. The Media Stack records ownership in the Prowlarr configuration volume and reports a conflict if an operator-owned proxy uses the reserved name or the shared tag. To disable the integration, set the option to `false` or omit it, then run `plan` and `apply`. Apply removes the managed proxy before removing the owned helper. Saved indexers and tags remain in Prowlarr, so re-enabling restores proxy availability for already-tagged indexers.
+
 ### Import and listen to an owned audiobook
 
 Run `init`, `doctor`, `plan`, and `apply` for the selected Site, Stack Instance, and Environment, including when upgrading an existing instance. On the Home Site, deploy the declared DNS aliases and Traefik routes with the [Site network workflow](../../sites/home/README.md#name-resolution).
@@ -1035,6 +1041,7 @@ from silently becoming ineffective configuration.
 | `spec.media.vpnSecretsFile` | `init`, `doctor`, `apply`, verification | Site-relative reference to the separate Site-owned NordVPN SOPS document. |
 | `spec.media.environments.<name>.secretsFile` | `init`, `doctor`, `apply`, Promotion verification | Environment-specific SOPS document written by `init`; it contains isolated qBittorrent `username`/`password` keys alongside Profilarr, Jellyfin, Houndarr and Cleanuparr credentials; NordVPN comes from the separate Site VPN document. `apply` keeps qBittorrent credentials in memory, persists them through the supported API, and supplies them to both Arr clients. Existing documents missing either key fail with a migration remedy; `init` never silently overwrites them. `plan` never decrypts it. |
 | `spec.media.environments.<name>.hardwareTranscoding` | `init`, `doctor`, `plan` | Must be `auto` or `disabled`. `auto` detects and validates `/dev/dri/renderD128`; supported hosts add the Jellyfin device and numeric render group, while missing hardware keeps the portable topology. `disabled` always keeps the portable topology. |
+| `spec.media.environments.<name>.flaresolverrEnabled` | `plan`, `apply` | Optional boolean, default `false`. Enables the Environment's internal FlareSolverr helper and shared Prowlarr proxy. |
 | `spec.media.environments.<name>.ports.qbittorrent` | `plan`, `apply` | Canonical qBittorrent port used by `WEBUI_PORT`, Gluetun host/target publication and firewall admission, CLI/browser access, the application-network alias endpoint, and both Arr download clients. qBittorrent has no direct published port. |
 | `spec.media.environments.<name>.ports.prowlarr` | `plan` | Host port for Prowlarr target `9696`. |
 | `spec.media.environments.<name>.ports.sonarr` | `plan` | Host port for Sonarr target `8989`. |

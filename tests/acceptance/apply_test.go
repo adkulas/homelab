@@ -25,6 +25,8 @@ func TestApplyStartsQBittorrentOnlyAfterHealthyGluetunWithRuntimeSecrets(t *test
 
 func TestApplyBootstrapsFreshProfilarr(t *testing.T) { testApplyFlow(t, false, "fresh-profilarr") }
 
+func TestApplyReconcilesFlareSolverrLifecycle(t *testing.T) { testApplyFlow(t, false, "flaresolverr") }
+
 func TestApplyRequiresZeroDownloadDelay(t *testing.T) { testApplyFlow(t, false, "delay-drift") }
 
 func TestApplyRequiresOriginalMovieAudio(t *testing.T) {
@@ -59,6 +61,7 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 	}
 	temporary := t.TempDir()
 	configPath := filepath.Join(temporary, "media-stack.yaml")
+	flare := &flareSolverrFixture{helper: filepath.Join(temporary, "flaresolverr")}
 	preferences := map[string]any{}
 	categories := map[string]map[string]string{}
 	var rootFolders []map[string]any
@@ -354,6 +357,9 @@ func testApplyFlow(t *testing.T, bootstrap bool, scenarios ...string) {
 		if strings.HasPrefix(request.URL.Path, "/api/v1/") {
 			if request.Header.Get("X-Api-Key") != "fixture-prowlarr-api-key" {
 				http.Error(writer, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if flare.serve(t, writer, request) {
 				return
 			}
 			switch request.Method + " " + request.URL.Path {
@@ -910,7 +916,7 @@ EOF
   esac
 	case "$*" in
 	  "compose -f - config --hash *")
-	    cat >/dev/null
+	    if grep -q '^    flaresolverr:$'; then printf '%s\n' 'flaresolverr hash-flaresolverr'; fi
 	    printf '%s\n' \
 	      'shelfarr hash-shelfarr' \
 	      'audiobookshelf hash-audiobookshelf' \
@@ -927,6 +933,12 @@ EOF
 	      'sonarr hash-sonarr'
 	    exit 0 ;;
 	  "ps --all --filter label=com.docker.compose.project=media-staging --format {{json .}}")
+	    if [ -f "$APPLY_FLARE_HELPER" ]; then
+	      printf '%s\n' '{"ID":"fixture-flare-id","Labels":"com.docker.compose.project=media-staging,com.docker.compose.service=flaresolverr,com.docker.compose.config-hash=hash-flaresolverr,io.homelab.media-stack.flaresolverr=true","State":"running"}'
+	    fi
+	    if [ -f "$APPLY_FLARE_HELPER.unowned" ]; then
+	      printf '%s\n' '{"Names":"operator-helper","Labels":"com.docker.compose.project=media-staging,com.docker.compose.service=flaresolverr","State":"running"}'
+	    fi
 	    printf '%s\n' '{"Labels":"com.docker.compose.project=media-staging,com.docker.compose.service=debug-shell","Names":"media-staging-debug-shell-1","State":"running"}'
 	    [ -f "$APPLY_TOPOLOGY_READY" ] || exit 0
 	    printf '%s\n' \
@@ -944,6 +956,24 @@ EOF
 	      '{"Labels":"com.docker.compose.service=seerr,com.docker.compose.config-hash=hash-seerr","State":"running"}' \
 	      '{"Labels":"com.docker.compose.service=sonarr,com.docker.compose.config-hash=hash-sonarr","State":"running"}'
 	    exit 0 ;;
+	  "ps --all --no-trunc --filter label=com.docker.compose.project=media-staging --filter label=com.docker.compose.service=flaresolverr --format {{json .}}")
+	    printf '%s\n' '{"ID":"fixture-production-flare","Labels":"com.docker.compose.project=media-production,com.docker.compose.service=flaresolverr,io.homelab.media-stack.flaresolverr=true","State":"running"}'
+	    if [ -f "$APPLY_FLARE_HELPER" ]; then
+	      state=running
+	      if [ -f "$APPLY_FLARE_HELPER.stopped" ]; then state=exited; fi
+	      printf '%s\n' '{"ID":"fixture-flare-id","Labels":"com.docker.compose.project=media-staging,com.docker.compose.service=flaresolverr,io.homelab.media-stack.flaresolverr=true","State":"'"$state"'"}'
+	    fi
+	    if [ -f "$APPLY_FLARE_HELPER.unowned" ]; then
+	      printf '%s\n' '{"ID":"fixture-unowned-flare","Labels":"com.docker.compose.project=media-staging,com.docker.compose.service=flaresolverr","State":"running"}'
+	    fi
+	    exit 0 ;;
+	  "stop fixture-flare-id")
+	    test ! -f "$APPLY_FLARE_HELPER.proxy" || exit 45
+	    touch "$APPLY_FLARE_HELPER.stopped"; exit 0 ;;
+	  "rm fixture-flare-id")
+	    test -f "$APPLY_FLARE_HELPER.stopped" || exit 46
+	    if [ -f "$APPLY_FLARE_HELPER.fail-remove" ]; then rm "$APPLY_FLARE_HELPER.fail-remove"; exit 47; fi
+	    rm "$APPLY_FLARE_HELPER" "$APPLY_FLARE_HELPER.stopped"; exit 0 ;;
 	  "network ls --filter label=com.docker.compose.project=media-staging --format {{json .}}")
 	    printf '%s\n' '{"Labels":"com.docker.compose.project=media-staging,com.docker.compose.network=debug","Name":"media-staging_debug"}'
 	    [ -f "$APPLY_TOPOLOGY_READY" ] && printf '%s\n' '{"Labels":"com.docker.compose.project=media-staging,com.docker.compose.network=application","Name":"media-staging_application"}'
@@ -981,7 +1011,13 @@ EOF
       "compose -f - up -d sonarr") exit 0 ;;
 	  "compose -f - exec -T sonarr cat /config/config.xml") printf '<Config><ApiKey>fixture-sonarr-api-key</ApiKey></Config>\n'; exit 0 ;;
 	  "compose -f - up -d prowlarr") exit 0 ;;
+	  "compose -f - up -d --wait --wait-timeout 120 flaresolverr") touch "$APPLY_FLARE_HELPER"; exit 0 ;;
 	  "compose -f - exec -T prowlarr cat /config/config.xml") printf '<Config><ApiKey>fixture-prowlarr-api-key</ApiKey></Config>\n'; exit 0 ;;
+	  "compose -f - exec -T prowlarr sh -c "*" read-flaresolverr-ownership /config/.media-stack-flaresolverr.json")
+	    if [ -f "$APPLY_FLARE_HELPER.ownership" ]; then cat "$APPLY_FLARE_HELPER.ownership"; else printf 'null\n'; fi; exit 0 ;;
+	  "compose -f - exec -T prowlarr sh -c "*" write-flaresolverr-ownership /config/.media-stack-flaresolverr.json "*)
+	    printf '%s\n' "${12}" > "$APPLY_FLARE_HELPER.ownership"; exit 0 ;;
+	  "compose -f - exec -T prowlarr rm -f /config/.media-stack-flaresolverr.json") rm -f "$APPLY_FLARE_HELPER.ownership"; exit 0 ;;
 	  "compose -f - ps --all -q profilarr") printf 'fixture-profilarr-id\n'; exit 0 ;;
 	  "compose -f - up -d profilarr") exit 0 ;;
 	  "compose -f - up -d jellyfin"|"compose -f - restart jellyfin") exit 0 ;;
@@ -1021,6 +1057,7 @@ EOF
 		"APPLY_COMPOSE_CAPTURE="+composeCapture,
 		"APPLY_HEALTH_COUNT="+healthCount,
 		"APPLY_TOPOLOGY_READY="+topologyReady,
+		"APPLY_FLARE_HELPER="+flare.helper,
 		"SHELFARR_LISTENER="+strings.TrimPrefix(shelfarrAPI.URL, "http://"),
 		"AUDIO_LISTENER="+strings.TrimPrefix(audioAPI.URL, "http://"),
 		"APPLY_LIBRARY_MARKERS="+libraryMarkers,
@@ -1169,6 +1206,12 @@ EOF
 		t.Error("apply did not prepare empty Movie and Series Library roots under the runtime identity")
 	}
 	dockerLines = slices.DeleteFunc(dockerLines, func(line string) bool { return strings.Contains(line, "media-stack-library.keep") })
+	dockerLines = slices.DeleteFunc(dockerLines, func(line string) bool {
+		return strings.HasPrefix(line, "ps --all --no-trunc ") && strings.Contains(line, "com.docker.compose.service=flaresolverr")
+	})
+	dockerLines = slices.DeleteFunc(dockerLines, func(line string) bool {
+		return strings.HasPrefix(line, "compose -f - exec -T prowlarr sh -c ") && strings.Contains(line, " read-flaresolverr-ownership ")
+	})
 	if got := strings.Join(dockerLines, "\n"); !freshProfilarr && got != wantDocker {
 		t.Errorf("Docker invocation = %q", got)
 	}
@@ -1276,6 +1319,10 @@ EOF
 	}
 	if !audioInitialized || !audioLibrary {
 		t.Error("apply did not initialize the Audiobookshelf household account and library")
+	}
+	if scenario == "flaresolverr" {
+		flare.exercise(t, command, configPath, dockerLog, &indexers, &applications)
+		return
 	}
 	if !shelfarrInitialized || shelfarrToken != "" {
 		t.Error("apply did not initialize Shelfarr without a Hardcover token")

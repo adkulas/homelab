@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/adkulas/homelab/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +28,7 @@ const (
 	planActionCreate   planActionKind = "create"
 	planActionDeferred planActionKind = "deferred"
 	planActionGuide    planActionKind = "guide"
+	planActionRemove   planActionKind = "remove"
 	planActionRestart  planActionKind = "restart"
 	planActionUnknown  planActionKind = "unknown"
 	planActionUpdate   planActionKind = "update"
@@ -42,6 +44,7 @@ type composeProject struct {
 }
 
 type dockerResource struct {
+	ID     string `json:"ID"`
 	Image  string `json:"Image"`
 	Labels string `json:"Labels"`
 	Name   string `json:"Name"`
@@ -77,6 +80,7 @@ func ObserveTopology(ctx context.Context, plan Plan) []PlanAction {
 
 	observed := map[string]dockerResource{}
 	unknownContainers := make([]string, 0)
+	flareSolverrConflict := false
 	scanner := bufio.NewScanner(bytes.NewReader(output))
 	for scanner.Scan() {
 		var container dockerResource
@@ -84,6 +88,14 @@ func ObserveTopology(ctx context.Context, plan Plan) []PlanAction {
 			return deferredTopology("Docker returned an unsupported project observation")
 		}
 		service := composeLabel(container.Labels, "com.docker.compose.service")
+		if service == config.FlareSolverrService {
+			regularService := isFlareSolverrContainer(container, declared.Name)
+			if !regularService || !hasFlareSolverrOwnerLabel(container) {
+				flareSolverrConflict = flareSolverrConflict || regularService
+				unknownContainers = append(unknownContainers, firstNonEmpty(container.Names, container.Name))
+				continue
+			}
+		}
 		if service == "" {
 			unknownContainers = append(unknownContainers, firstNonEmpty(container.Names, container.Name))
 			continue
@@ -101,6 +113,10 @@ func ObserveTopology(ctx context.Context, plan Plan) []PlanAction {
 	sort.Strings(serviceNames)
 	actions := make([]PlanAction, 0)
 	for _, service := range serviceNames {
+		if service == config.FlareSolverrService && flareSolverrConflict {
+			actions = append(actions, PlanAction{Kind: planActionGuide, Subject: service, Explanation: "an operator-owned FlareSolverr container occupies this Compose service"})
+			continue
+		}
 		current, exists := observed[service]
 		if !exists {
 			actions = append(actions, PlanAction{Kind: planActionCreate, Subject: service, Explanation: "declared service is absent"})
@@ -123,6 +139,10 @@ func ObserveTopology(ctx context.Context, plan Plan) []PlanAction {
 	}
 	sort.Strings(unknown)
 	for _, service := range unknown {
+		if service == config.FlareSolverrService {
+			actions = append(actions, PlanAction{Kind: planActionRemove, Subject: service, Explanation: "the Environment's owned helper will be removed after the managed Prowlarr proxy"})
+			continue
+		}
 		actions = append(actions, unknownAction("service/"+service))
 	}
 	sort.Strings(unknownContainers)
@@ -232,7 +252,7 @@ func FormatPlanActions(actions []PlanAction) []byte {
 	for _, action := range actions {
 		fmt.Fprintf(&output, "# %s %s: %s\n", action.Kind, action.Subject, action.Explanation)
 		switch action.Kind {
-		case planActionCreate, planActionGuide, planActionRestart, planActionUpdate:
+		case planActionCreate, planActionGuide, planActionRemove, planActionRestart, planActionUpdate:
 			hasChanges = true
 		case planActionDeferred:
 			hasDeferred = true

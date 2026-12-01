@@ -24,9 +24,10 @@ The CLI exposes one complete **Service Configuration Contract** for every requir
 media-stack config describe [--service <name>] [--output human|json]
 ```
 
-The command describes the CLI's configuration interface; it does not inspect a running Environment or print current values.
+The command describes the CLI's configuration interface without inspecting a running Environment or printing current values.
 Without `--service`, it returns every required service in stable service-name and setting-name order. The supported service
-names are `gluetun`, `qbittorrent`, `prowlarr`, `sonarr`, `radarr`, `profilarr`, `jellyfin`, `seerr`, `houndarr`, and `cleanuparr`.
+names are `audiobookshelf`, `calibre-web`, `cleanuparr`, `flaresolverr`, `gluetun`, `houndarr`, `jellyfin`, `profilarr`,
+`prowlarr`, `qbittorrent`, `radarr`, `seerr`, `shelfarr`, and `sonarr`.
 
 The contract is exhaustive for settings the CLI declares, derives, fixes, sources from secrets, synchronizes through an
 external policy owner, observes, or reconciles. It does not attempt to enumerate every upstream application option. Each
@@ -76,7 +77,8 @@ reconcilers and add any setting they read, write, or verify that is missing here
 | --- | --- |
 | Gluetun | image, VPN provider and protocol, OpenVPN transport, server filters, catalogue interval, service credentials, TUN and capability contract, firewall inputs, network aliases, and qBittorrent port publication |
 | qBittorrent | image, canonical Environment port, runtime identity, mounts, VPN-shared networking, current-start temporary bootstrap, stable SOPS-backed Web UI credentials, protected API verification, restart and peer authentication, save path, Automatic Torrent Management, movie and series categories, seeding limits, and unmanaged preferences |
-| Prowlarr | image, LAN port, runtime identity, approved Public Torrent Sources, source details, Radarr and Sonarr links, synchronization mode, internal URLs, API keys, and unmanaged indexers/applications |
+| Prowlarr | image, LAN port, runtime identity, approved Public Torrent Sources, source details, Radarr and Sonarr links, synchronization mode, internal URLs, API keys, the shared FlareSolverr proxy and tag, and unmanaged indexers, applications, and proxies |
+| FlareSolverr | `spec.media.environments.<name>.flaresolverrEnabled` defaults to `false` when omitted. The helper uses a pinned image and the selected Environment’s application network. Disabling removes the managed Prowlarr proxy before the owned helper and preserves the tag and indexer assignments. |
 | Sonarr | image, LAN port, runtime identity, Series Library root, qBittorrent client and category, internal URLs and credentials, quality profile, quality definitions, custom-format scores, naming formats, media management, and unmanaged settings |
 | Radarr | image, LAN port, runtime identity, Movie Library root, qBittorrent client and category, internal URLs and credentials, quality profile, quality definitions, custom-format scores, naming formats, media management, and unmanaged settings |
 | Profilarr | image, LAN port, API key, pinned PCD repository revision, guided Radarr and Sonarr connections, owned policy domains, and unmanaged settings |

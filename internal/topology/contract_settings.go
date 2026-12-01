@@ -17,10 +17,21 @@ func topologySettings(definition serviceDefinition) []contractmodel.Setting {
 		contractmodel.Declared("image", "Pinned container image", "versions.yaml#images."+service, "immutable image digest", nil, "Update the service image digest in versions.yaml.", "render"),
 		contractmodel.Declared("timezone", "Container timezone", "StackInstance#spec.media.defaults.timezone", "IANA timezone", nil, "Change spec.media.defaults.timezone in the selected Stack Instance.", "initialize", "render"),
 		contractmodel.Declared("project", "Compose project identity", "StackInstance#spec.media.environments.<environment>.projectName", "string", nil, "Change the selected Environment projectName in the selected Stack Instance.", "render"),
-		contractmodel.Derived("configVolume", "Environment-scoped configuration volume", "spec.environments.<environment>.projectName + service identity", "Compose derives a distinct mutable configuration volume for this service; backup and restore preserve it. Destroy retains it by default; --volumes removes surviving owned volumes after a protected, independently verified final-state backup.", "render", "preserve"),
 		restartPolicy,
 		contractmodel.Fixed("logging", "Bounded logging policy", "json-file; max-size=10m; max-file=3", "The json-file driver keeps three 10 MiB files.", "render"),
 		contractmodel.Derived("applicationNetwork", "Environment application network", "spec.environments.<environment>.projectName + application", "Compose scopes the application network to the selected Environment. Confirmed destroy removes the owned network after its containers.", "render"),
+	}
+	if definition.configTarget != "" {
+		settings = append(settings, contractmodel.Derived("configVolume", "Environment-scoped configuration volume", "spec.environments.<environment>.projectName + service identity", "Compose derives a distinct mutable configuration volume for this service; backup and restore preserve it. Destroy retains it by default; --volumes removes surviving owned volumes after a protected, independently verified final-state backup.", "render", "preserve"))
+	}
+	if service == config.FlareSolverrService {
+		enabled := contractmodel.Declared("enabled", "FlareSolverr enabled", "StackInstance#spec.media.environments.<environment>.flaresolverrEnabled", "boolean", []string{"false", "true"}, "Set flaresolverrEnabled in the selected Environment. When omitted, it defaults to false.", "render", "reconcile")
+		enabled.Default = false
+		enabled.Description = "Enabling starts the Environment's helper. Disabling removes the owned helper after the managed Prowlarr proxy is removed."
+		settings = append(settings, enabled,
+			contractmodel.Fixed("networkExposure", "FlareSolverr network exposure", "application network only", "The helper has no published Host port, DNS route, or reverse-proxy route.", "render"),
+			contractmodel.Fixed("startupReadiness", "FlareSolverr startup readiness", flareSolverrHealthEndpoint, fmt.Sprintf("Compose probes this endpoint every %s with a %s probe timeout and %d retries. Apply waits up to %s seconds for readiness before reconciling the proxy.", flareSolverrHealthInterval, flareSolverrHealthTimeout, flareSolverrHealthRetries, FlareSolverrStartupSeconds), "render", "reconcile"),
+		)
 	}
 	if definition.identity != inheritedIdentity {
 		settings = append(settings,

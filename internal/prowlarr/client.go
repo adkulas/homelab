@@ -287,22 +287,29 @@ func (client *Client) getJSON(ctx context.Context, endpoint string, target any) 
 }
 
 func (client *Client) sendJSON(ctx context.Context, method, endpoint string, body any) error {
-	encoded, err := json.Marshal(body)
+	var requestBody io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		requestBody = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, client.baseURL+endpoint, requestBody)
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, method, client.baseURL+endpoint, bytes.NewReader(encoded))
-	if err != nil {
-		return err
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
-	request.Header.Set("Content-Type", "application/json")
 	response, err := client.do(request)
 	if err != nil {
 		return fmt.Errorf("reconcile Prowlarr API %s: %w", endpoint, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated &&
-		(method != http.MethodPut || response.StatusCode != http.StatusAccepted) {
+		(method != http.MethodPut || response.StatusCode != http.StatusAccepted) &&
+		(method != http.MethodDelete || response.StatusCode != http.StatusNoContent) {
 		return responseError("reconcile", endpoint, response)
 	}
 	return nil

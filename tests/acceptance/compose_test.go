@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,52 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestPlanRendersFlareSolverrOnlyForTheEnabledEnvironment(t *testing.T) {
+	fixture := newSiteFixture(t)
+	for _, test := range []struct {
+		name, environment, setting string
+		wantEnabled                bool
+	}{
+		{name: "omitted", environment: "staging"},
+		{name: "disabled", environment: "staging", setting: "false"},
+		{name: "enabled", environment: "staging", setting: "true", wantEnabled: true},
+		{name: "isolated", environment: "production", setting: "true"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			selected := fixture
+			if test.setting != "" {
+				selected.mediaInstance = strings.Replace(selected.mediaInstance, "            staging:\n", "            staging:\n                flaresolverrEnabled: "+test.setting+"\n", 1)
+			}
+			command := planCommand(t, "--site", "fixture", "--instance", "media", "--environment", test.environment)
+			command.Env = append(os.Environ(), "HOMELAB_REPOSITORY_ROOT="+selected.write(t))
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("plan failed: %v\n%s", err, output)
+			}
+			project := mergedComposeProject(t, output)
+			if sources := project.Services["shelfarr"].Environment["MEDIA_STACK_APPROVED_BOOK_SOURCES"]; sources != "internetarchive" {
+				t.Errorf("Shelfarr source filter = %q, want internetarchive", sources)
+			}
+			helper, exists := project.Services["flaresolverr"]
+			if exists != test.wantEnabled {
+				t.Fatalf("FlareSolverr present = %v, want %v", exists, test.wantEnabled)
+			}
+			if !exists {
+				return
+			}
+			const image = "ghcr.io/flaresolverr/flaresolverr@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767"
+			if renderedImages(output)["flaresolverr"] != image {
+				t.Errorf("FlareSolverr needs the pinned upstream image")
+			}
+			_, helperOnApplication := helper.Networks["application"]
+			_, prowlarrOnApplication := project.Services["prowlarr"].Networks["application"]
+			if !helperOnApplication || !prowlarrOnApplication || len(helper.Networks) != 1 || len(helper.Ports) != 0 || len(helper.Volumes) != 0 || helper.NetworkMode != "" {
+				t.Errorf("FlareSolverr must be stateless and reachable only on Prowlarr's application network: %+v", helper)
+			}
+		})
+	}
+}
 
 func TestPlanRendersSchemaValidPortableServiceDefaults(t *testing.T) {
 	plan := planCommand(t, "--environment", "staging")
