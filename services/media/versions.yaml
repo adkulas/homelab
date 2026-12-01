@@ -16,6 +16,8 @@ images:
   qbittorrent: lscr.io/linuxserver/qbittorrent@sha256:a8083a3337a175e84374e3c8cf34ab76566c54502a2e8580e53b6deaa5b2f619
   # 3.1.0.5799-ls170
   prowlarr: lscr.io/linuxserver/prowlarr@sha256:2806c9b763810589c42157730d547c293639e55c7610e9f5069314854639ec48
+  # FlareSolverr v3.5.2, multi-platform manifest.
+  flaresolverr: ghcr.io/flaresolverr/flaresolverr@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
   # 4.0.20.3014-ls6
   sonarr: lscr.io/linuxserver/sonarr@sha256:339814bbf50599ac3b59077c252f29833d0138b59a062d0e82ce37bdc7f04f86
   # 7.0.3.10918-ls328

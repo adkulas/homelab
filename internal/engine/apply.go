@@ -164,6 +164,11 @@ func (engine localEngine) Apply(ctx context.Context, request ApplyRequest) (Appl
 	if err := waitForProwlarrReady(ctx, prowlarrClient, 120*time.Second); err != nil {
 		return ApplyReport{}, err
 	}
+	// Prowlarr tests proxy writes through the helper and gives the request up to 65 seconds.
+	proxyClient := prowlarr.New("http://"+prowlarrAddress, prowlarrAPIKey, &http.Client{Timeout: 75 * time.Second})
+	if err := reconcileFlareSolverr(ctx, plan, environment, proxyClient); err != nil {
+		return ApplyReport{}, fmt.Errorf("reconcile FlareSolverr: %w", err)
+	}
 	if _, err := prowlarrClient.ReconcileLibraryDiscovery(ctx, apiKey, sonarrAPIKey, config.ApprovedPublicTorrentSources(declared.Spec.Acquisition.PublicTorrentSources)); err != nil {
 		return ApplyReport{}, fmt.Errorf("reconcile Prowlarr library discovery: %w", err)
 	}

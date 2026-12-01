@@ -62,9 +62,15 @@ type Environment struct {
 	SecretsFile         string                        `yaml:"secretsFile"`
 	BackupRoot          string                        `yaml:"backupRoot,omitempty"`
 	HardwareTranscoding HardwareTranscodingPreference `yaml:"hardwareTranscoding"`
+	FlareSolverrEnabled bool                          `yaml:"flaresolverrEnabled,omitempty"`
 	SeriesAutomation    *SeriesAutomation             `yaml:"seriesAutomation,omitempty"`
 	Ports               Ports                         `yaml:"ports"`
 }
+
+const (
+	FlareSolverrService = "flaresolverr"
+	FlareSolverrPort    = "8191"
+)
 
 // SecretScope identifies the owner of application credentials independently of placement.
 type SecretScope struct {

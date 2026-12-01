@@ -35,12 +35,22 @@ type serviceDefinition struct {
 //go:embed shelfarr_policy.rb
 var shelfarrPolicy string
 
-var mandatoryServices = []serviceDefinition{
+const (
+	FlareSolverrOwnerLabel     = "io.homelab.media-stack.flaresolverr"
+	FlareSolverrStartupSeconds = "120"
+	flareSolverrHealthEndpoint = "http://127.0.0.1:" + config.FlareSolverrPort + "/health"
+	flareSolverrHealthInterval = "2s"
+	flareSolverrHealthTimeout  = "3s"
+	flareSolverrHealthRetries  = 50
+)
+
+var serviceDefinitions = []serviceDefinition{
 	{name: "shelfarr", identity: puidIdentity, configTarget: "/rails/storage", port: func(ports config.Ports) int { return ports.Shelfarr }, targetPort: 80},
 	{name: "calibre-web", identity: puidIdentity, configTarget: "/config", port: func(ports config.Ports) int { return ports.CalibreWeb }, targetPort: 8083},
 	{name: "gluetun", identity: inheritedIdentity, configTarget: "/gluetun", port: func(ports config.Ports) int { return ports.QBittorrent }, targetPort: 8080},
 	{name: "qbittorrent", identity: puidIdentity, configTarget: "/config", dataMount: func(root string) string { return path.Join(root, "torrents") + ":/data/torrents" }},
 	{name: "prowlarr", identity: puidIdentity, configTarget: "/config", port: func(ports config.Ports) int { return ports.Prowlarr }, targetPort: 9696},
+	{name: config.FlareSolverrService},
 	{name: "sonarr", identity: puidIdentity, configTarget: "/config", port: func(ports config.Ports) int { return ports.Sonarr }, targetPort: 8989, dataMount: func(root string) string { return root + ":/data" }},
 	{name: "radarr", identity: puidIdentity, configTarget: "/config", port: func(ports config.Ports) int { return ports.Radarr }, targetPort: 7878, dataMount: func(root string) string { return root + ":/data" }},
 	{name: "profilarr", identity: puidIdentity, configTarget: "/config", port: func(ports config.Ports) int { return ports.Profilarr }, targetPort: 6868},
@@ -81,6 +91,8 @@ type composeService struct {
 	Devices     []string                         `yaml:"devices,omitempty"`
 	GroupAdd    []string                         `yaml:"group_add,omitempty"`
 	Restart     string                           `yaml:"restart"`
+	Labels      map[string]string                `yaml:"labels,omitempty"`
+	Healthcheck *composeHealthcheck              `yaml:"healthcheck,omitempty"`
 	Logging     composeLogging                   `yaml:"logging"`
 	NetworkMode string                           `yaml:"network_mode,omitempty"`
 	Networks    map[string]composeServiceNetwork `yaml:"networks,omitempty"`
@@ -88,6 +100,13 @@ type composeService struct {
 	Ports       []string                         `yaml:"ports,omitempty"`
 	Secrets     []string                         `yaml:"secrets,omitempty"`
 	Volumes     []string                         `yaml:"volumes"`
+}
+
+type composeHealthcheck struct {
+	Test     []string `yaml:"test"`
+	Interval string   `yaml:"interval"`
+	Timeout  string   `yaml:"timeout"`
+	Retries  int      `yaml:"retries"`
 }
 
 type composeServiceNetwork struct {
@@ -124,17 +143,20 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 
 	project := composeProject{
 		Name:     environment.ProjectName,
-		Services: make(map[string]composeService, len(mandatoryServices)),
+		Services: make(map[string]composeService, len(serviceDefinitions)),
 		Networks: map[string]composeNetwork{"application": {}},
 		Secrets: map[string]composeSecret{
 			"openvpn_user":     {File: filepath.Join(runtimeSecretDirectory, "openvpn_user")},
 			"openvpn_password": {File: filepath.Join(runtimeSecretDirectory, "openvpn_password")},
 		},
 		Configs: make(map[string]composeConfig),
-		Volumes: make(map[string]composeVolume, len(mandatoryServices)),
+		Volumes: make(map[string]composeVolume, len(serviceDefinitions)),
 	}
-	for _, definition := range mandatoryServices {
+	for _, definition := range serviceDefinitions {
 		if config.IsSeriesCompanion(definition.name) && environment.SeriesAutomation == nil {
+			continue
+		}
+		if definition.name == config.FlareSolverrService && !environment.FlareSolverrEnabled {
 			continue
 		}
 		reference, exists := images[definition.name]
@@ -155,7 +177,11 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			user = fmt.Sprintf("%d:%d", defaults.RuntimeUID, defaults.RuntimeGID)
 		}
 		volumeName := definition.name + "-config"
-		mounts := []string{volumeName + ":" + definition.configTarget}
+		var mounts []string
+		if definition.configTarget != "" {
+			mounts = append(mounts, volumeName+":"+definition.configTarget)
+			project.Volumes[volumeName] = composeVolume{}
+		}
 		if definition.name == "audiobookshelf" {
 			mounts = append(mounts, "audiobookshelf-metadata:/metadata")
 			project.Volumes["audiobookshelf-metadata"] = composeVolume{}
@@ -267,7 +293,7 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 		if definition.name == "sonarr" || definition.name == "radarr" {
 			maskedPaths = []string{"/data/books:ro,noexec,nosuid,nodev"}
 		}
-		project.Services[definition.name] = composeService{
+		service := composeService{
 			Configs:     configs,
 			Entrypoint:  entrypoint,
 			Tmpfs:       maskedPaths,
@@ -293,7 +319,14 @@ func Render(defaults config.Defaults, environment config.Environment, vpn config
 			Secrets:     secrets,
 			Volumes:     mounts,
 		}
-		project.Volumes[volumeName] = composeVolume{}
+		if definition.name == config.FlareSolverrService {
+			service.Labels = map[string]string{FlareSolverrOwnerLabel: "true"}
+			service.Healthcheck = &composeHealthcheck{
+				Test:     []string{"CMD", "curl", "--fail", "--silent", flareSolverrHealthEndpoint},
+				Interval: flareSolverrHealthInterval, Timeout: flareSolverrHealthTimeout, Retries: flareSolverrHealthRetries,
+			}
+		}
+		project.Services[definition.name] = service
 	}
 	return yaml.Marshal(project)
 }

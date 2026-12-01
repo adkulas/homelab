@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,14 +51,87 @@ func observationHTTPClient() *http.Client {
 // ObserveConfiguration uses the same reconciliation contracts as apply while
 // blocking every state-changing application request at the HTTP boundary.
 func ObserveConfiguration(ctx context.Context, request PlanRequest, plan Plan) []PlanAction {
-	actions := ObserveTopology(ctx, plan)
-	for _, action := range actions {
+	topologyActions := ObserveTopology(ctx, plan)
+	proxyActions := observeFlareSolverrProxy(ctx, request, plan, topologyActions)
+	var actions []PlanAction
+	switch {
+	case len(proxyActions) > 0 && proxyActions[0].Kind == planActionGuide:
+		actions = slices.DeleteFunc(slices.Clone(topologyActions), func(action PlanAction) bool { return action.Subject == config.FlareSolverrService })
+		actions = append(actions, proxyActions...)
+	case len(proxyActions) > 0 && proxyActions[0].Kind == planActionRemove:
+		actions = append(proxyActions, topologyActions...)
+	default:
+		actions = append(topologyActions, proxyActions...)
+	}
+	for _, action := range topologyActions {
 		switch action.Kind {
 		case planActionCreate, planActionRestart, planActionUpdate, planActionDeferred:
 			return actions
 		}
 	}
 	return append(actions, observeApplications(ctx, request, plan)...)
+}
+
+func observeFlareSolverrProxy(ctx context.Context, request PlanRequest, plan Plan, topologyActions []PlanAction) []PlanAction {
+	const subject = "Prowlarr FlareSolverr proxy"
+	declared, err := request.load()
+	if err != nil {
+		return deferredApplication(subject, err)
+	}
+	environment := declared.Spec.Environments[request.environment]
+	var helperRemoval, prowlarrAbsent bool
+	for _, action := range topologyActions {
+		if action.Subject == config.FlareSolverrService && action.Kind == planActionGuide {
+			return nil
+		}
+		if action.Subject == "topology" && action.Kind == planActionDeferred {
+			if environment.FlareSolverrEnabled {
+				return []PlanAction{{Kind: planActionDeferred, Subject: subject, Explanation: "Prowlarr availability could not be observed"}}
+			}
+			return nil
+		}
+		helperRemoval = helperRemoval || action.Subject == config.FlareSolverrService && action.Kind == planActionRemove
+		prowlarrAbsent = prowlarrAbsent || action.Subject == "prowlarr" && action.Kind == planActionCreate
+	}
+	if prowlarrAbsent {
+		if environment.FlareSolverrEnabled {
+			return []PlanAction{{Kind: planActionCreate, Subject: subject, Explanation: "ensure the managed proxy when Prowlarr and the helper are ready"}}
+		}
+		if helperRemoval {
+			return []PlanAction{{Kind: planActionDeferred, Subject: subject, Explanation: "check for the managed proxy when Prowlarr is available, before removing the helper"}}
+		}
+		return nil
+	}
+	ownership, err := readFlareSolverrOwnership(ctx, plan)
+	if err != nil {
+		return deferredApplication(subject, err)
+	}
+	if !environment.FlareSolverrEnabled && ownership.Token == "" {
+		return nil
+	}
+	apiKey, err := observeServiceAPIKey(ctx, plan, "prowlarr")
+	if err != nil {
+		return deferredApplication(subject, err)
+	}
+	address := environmentAddress(declared.Spec.Defaults.LANBindAddress, environment.Ports.Prowlarr)
+	client := prowlarr.New("http://"+address, apiKey, observationHTTPClient())
+	action, err := client.PlanFlareSolverr(ctx, environment.FlareSolverrEnabled, ownership)
+	if errors.Is(err, prowlarr.ErrFlareSolverrConflict) {
+		return []PlanAction{{Kind: planActionGuide, Subject: subject, Explanation: err.Error()}}
+	}
+	if err != nil {
+		return deferredApplication(subject, err)
+	}
+	switch action {
+	case prowlarr.ProxyCreate:
+		return []PlanAction{{Kind: planActionCreate, Subject: subject, Explanation: "configure the shared flaresolverr proxy after the helper starts"}}
+	case prowlarr.ProxyUpdate:
+		return []PlanAction{{Kind: planActionUpdate, Subject: subject, Explanation: "the managed proxy differs from the Service Configuration Contract"}}
+	case prowlarr.ProxyRemove:
+		return []PlanAction{{Kind: planActionRemove, Subject: subject, Explanation: "remove the managed proxy and retain the flaresolverr tag"}}
+	default:
+		return nil
+	}
 }
 
 func observeApplications(ctx context.Context, request PlanRequest, plan Plan) []PlanAction {

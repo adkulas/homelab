@@ -63,6 +63,9 @@ func TestConfigDescribePublishesACompleteValidatedContract(t *testing.T) {
 			if setting.Control == "secret" && (!setting.Sensitive || setting.Default != nil) {
 				t.Fatalf("secret %s.%s is not safely described: %#v", service.Name, setting.ID, setting)
 			}
+			if service.Name == "flaresolverr" && setting.ID == "enabled" && (setting.Control != "declared" || setting.Type != "boolean" || setting.Default != false || setting.Sensitive) {
+				t.Errorf("FlareSolverr must be a non-sensitive Environment opt-in: %#v", setting)
+			}
 		}
 		if !sort.StringsAreSorted(ids) {
 			t.Fatalf("settings for %s are not stable: %#v", service.Name, ids)
@@ -85,6 +88,7 @@ func TestConfigDescribePublishesACompleteValidatedContract(t *testing.T) {
 		"StackInstance#spec.media.environments.<environment>.secretsFile",
 		"StackInstance#spec.media.environments.<environment>.backupRoot",
 		"StackInstance#spec.media.environments.<environment>.hardwareTranscoding",
+		"StackInstance#spec.media.environments.<environment>.flaresolverrEnabled",
 		"StackInstance#spec.media.environments.<environment>.ports.qbittorrent",
 		"StackInstance#spec.media.environments.<environment>.ports.prowlarr",
 		"StackInstance#spec.media.environments.<environment>.ports.sonarr",
@@ -107,7 +111,7 @@ func TestConfigDescribePublishesACompleteValidatedContract(t *testing.T) {
 			t.Errorf("supported field source %q is absent", source)
 		}
 	}
-	for _, service := range []string{"gluetun", "qbittorrent", "prowlarr", "sonarr", "radarr", "profilarr", "jellyfin", "seerr"} {
+	for _, service := range []string{"flaresolverr", "gluetun", "qbittorrent", "prowlarr", "sonarr", "radarr", "profilarr", "jellyfin", "seerr"} {
 		if !sources["versions.yaml#images."+service] {
 			t.Errorf("versions image source for %s is absent", service)
 		}
@@ -203,7 +207,7 @@ func TestConfigDescribeReportsStableUsageForUnknownService(t *testing.T) {
 	if err == nil {
 		t.Fatalf("unknown service succeeded:\n%s", output)
 	}
-	want := "unknown service \"lidarr\"; supported services: audiobookshelf, calibre-web, cleanuparr, gluetun, houndarr, jellyfin, profilarr, prowlarr, qbittorrent, radarr, seerr, shelfarr, sonarr"
+	want := "unknown service \"lidarr\"; supported services: audiobookshelf, calibre-web, cleanuparr, flaresolverr, gluetun, houndarr, jellyfin, profilarr, prowlarr, qbittorrent, radarr, seerr, shelfarr, sonarr"
 	if !strings.Contains(string(output), want) {
 		t.Fatalf("unknown-service error = %s", output)
 	}

@@ -25,6 +25,7 @@ var serviceRegistry = map[string]serviceRegistration{
 	"audiobookshelf": {title: "Audiobookshelf", settings: audiobookshelf.ConfigurationContract},
 	"houndarr":       {title: "Houndarr", settings: companions.HoundarrConfigurationContract},
 	"cleanuparr":     {title: "Cleanuparr", settings: companions.CleanuparrConfigurationContract},
+	"flaresolverr":   {title: "FlareSolverr"},
 	"gluetun":        {title: "Gluetun"},
 	"jellyfin":       {title: "Jellyfin", settings: jellyfin.ConfigurationContract},
 	"profilarr":      {title: "Profilarr", settings: engine.ProfilarrConfigurationContract},
