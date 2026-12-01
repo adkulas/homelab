@@ -53,6 +53,7 @@ spec:
                     shelfarr: 5056
             staging:
                 projectName: media-staging
+                flaresolverrEnabled: true
                 dataRoot: /srv/media/staging
                 backupRoot: /mnt/backups/media/staging
                 secretsFile: secrets/media-homelab/staging.sops.yaml

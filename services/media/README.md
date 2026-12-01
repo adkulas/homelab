@@ -635,6 +635,32 @@ Set `spec.media.environments.<name>.flaresolverrEnabled: true` for the selected 
 
 In Prowlarr, add the `flaresolverr` tag to any indexer you want to use with the shared proxy. The Media Stack records ownership in the Prowlarr configuration volume and reports a conflict if an operator-owned proxy uses the reserved name or the shared tag. To disable the integration, set the option to `false` or omit it, then run `plan` and `apply`. Apply removes the managed proxy before removing the owned helper. Saved indexers and tags remain in Prowlarr, so re-enabling restores proxy availability for already-tagged indexers.
 
+#### Home Staging trial and rollback
+
+The `home / media-homelab` declaration enables FlareSolverr for Staging. Production uses the disabled default. On Host `homelab`, use a checkout of this revision with the current Staging SOPS documents and a `media-stack` binary built from the same revision. Preview and apply with the Host's [deployment account and SOPS identity](../../sites/home/hosts/homelab/README.md).
+
+```bash
+target=(--site home --instance media-homelab --environment staging)
+sudo env SOPS_AGE_KEY_FILE=/etc/sops/age/keys.txt ./bin/media-stack plan "${target[@]}"
+sudo env SOPS_AGE_KEY_FILE=/etc/sops/age/keys.txt ./bin/media-stack apply "${target[@]}"
+```
+
+Run the following checks on `homelab` after apply. Expect exactly one running Staging helper. Its image reference should match the `flaresolverr` digest in [the image catalog](versions.yaml). The request from Staging Prowlarr should return a readiness response.
+
+```bash
+sudo docker ps -a --no-trunc --filter label=com.docker.compose.project=media-staging \
+  --filter label=com.docker.compose.service=flaresolverr \
+  --format '{{.Names}} {{.State}} {{.Image}}'
+sudo docker exec media-staging-prowlarr-1 curl -fsS --max-time 5 http://flaresolverr:8191/
+```
+
+1. Open [Staging Prowlarr](http://prowlarr-staging.home). In **Settings → Indexers**, confirm the proxy list contains exactly one `FlareSolverr (Media Stack) [<suffix>]` proxy with the `flaresolverr` tag and host `http://flaresolverr:8191`.
+2. Open **Indexers → Add Indexer** and configure the candidate. Leave `flaresolverr` out of **Tags**. Record the test time and click **Test**. Note the result or error and keep the dialog open.
+3. Add the existing `flaresolverr` tag to the same unsaved candidate, keeping every other setting fixed. Just before clicking **Test** again, run `tagged_start=$(date -u +%Y-%m-%dT%H:%M:%SZ)` on `homelab`. After the test, run `sudo docker logs --since "$tagged_start" --timestamps media-staging-flaresolverr-1` and match an incoming request to the candidate hostname and the tagged test's time window. Prowlarr calls the helper when the tags match and it detects a Cloudflare challenge. Redact credentials and query strings before sharing log excerpts.
+4. Record **pass** if the baseline fails, the tagged test passes, and the helper logs confirm a matching request. Record **failure** if a matching helper request occurs and the tagged test still fails. Record **inconclusive** if the baseline already passes and the tagged test also passes, the helper request cannot be matched, or another change prevents a fair comparison. Close the **Add Indexer** dialog without saving. Leave Arr sync, searches, and downloads untouched.
+
+If you decide to remove the helper, set `spec.media.environments.staging.flaresolverrEnabled: false` in [the Stack Instance](../../sites/home/instances/media-homelab.yaml). Repeat the Staging `plan` and `apply` commands above. Refresh the proxy list under **Settings → Indexers** and confirm the managed entry is gone. Repeat the `docker ps -a` check and confirm it shows no Staging helper, including stopped containers. Prowlarr retains the tag and any existing saved indexer's tag assignments.
+
 ### Import and listen to an owned audiobook
 
 Run `init`, `doctor`, `plan`, and `apply` for the selected Site, Stack Instance, and Environment, including when upgrading an existing instance. On the Home Site, deploy the declared DNS aliases and Traefik routes with the [Site network workflow](../../sites/home/README.md#name-resolution).
